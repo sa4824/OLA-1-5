@@ -1,0 +1,291 @@
+#OLA1
+library(ggplot2)
+library(tidyr)
+
+#1.1 FIND DATA
+
+#INDLÆS DATA
+boliger<-read.csv("Documents/Dataanalyse/boligsiden.csv",sep=",")
+
+View(boliger)
+
+tousvej<-boliger[boliger$vej=="tousvej"&boliger$vejnr==106&boliger$postnr==8230,]
+
+egevej<-boliger[boliger$vej=="egevej"&boliger$vejnr==20&boliger$postnr==7100,]
+
+View(tousvej)
+View(egevej)
+
+#1.2 VÆLG
+tilfældig_rækker<-sample(1:nrow(boliger),2)
+to_tilfældige_huse<-boliger[tilfældig_rækker,]
+print(to_tilfældige_huse)
+View(to_tilfældige_huse)
+
+#1.3 BESKRIV VARIABLER
+samlet_na<-sum(is.na(boliger))
+print(samlet_na)
+
+colSums(is.na(boliger))
+sum(!complete.cases(boliger))
+
+#MANGLENDE LIGGETID
+table(boliger$liggetid, useNA = "ifany")
+
+#IDENTISKE RÆKKER
+sum(duplicated(boliger))
+
+#GENTAGNE ADRESSER
+sum(duplicated(boliger[, c("vej", "vejnr", "postnr")]))
+
+#2.1 BESKRIVENDE STATISTIK
+#RENS NUMERISKE VARIABLE
+boliger$størrelse <- as.numeric(boliger$størrelse)
+typeof(boliger$størrelse)
+
+boliger$værelser <- as.numeric(boliger$værelser)
+typeof(boliger$værelser)
+
+boliger$opført <- as.numeric(boliger$opført)
+typeof(boliger$opført)
+
+#RENS KATEGORISKE VARIABLE
+boliger$vejnr <-as.factor(boliger$vejnr)
+typeof(boliger$vejnr)
+
+boliger$postnr<-as.factor(boliger$postnr)
+typeof(boliger$postnr)
+
+boliger$vej<-as.factor(boliger$vej)
+typeof(boliger$vej)
+
+boliger$by<-as.factor(boliger$by)
+typeof(boliger$by)
+
+#RENS BELØB OG GRUNDSTØRRELSE
+boliger$pris <- as.numeric(gsub("[^0-9]", "", boliger$pris))
+boliger$kvmpris <- as.numeric(gsub("[^0-9]", "", boliger$kvmpris))
+boliger$mdudg <- as.numeric(gsub("[^0-9]", "", boliger$mdudg))
+boliger$grund <- as.numeric(gsub("[^0-9]", "", boliger$grund))
+
+summary(boliger)
+
+# Beskrivende statistik for numeriske variabler
+numeriske <- c("pris", "kvmpris", "størrelse", "mdudg",
+               "grund", "værelser", "opført")
+
+numerisk_tabel <- data.frame(
+  Variabel = numeriske,
+  Gennemsnit = sapply(boliger[numeriske], mean, na.rm = TRUE),
+  Median = sapply(boliger[numeriske], median, na.rm = TRUE),
+  Minimum = sapply(boliger[numeriske], min, na.rm = TRUE),
+  Maksimum = sapply(boliger[numeriske], max, na.rm = TRUE),
+  Manglende = sapply(boliger[numeriske], function(x) sum(is.na(x)))
+)
+
+numerisk_tabel[, 2:5] <- round(numerisk_tabel[, 2:5], 1)
+rownames(numerisk_tabel) <- NULL
+
+View(numerisk_tabel)
+
+# Beskrivende statistik for kategoriske variabler
+kategoriske <- c("vej", "vejnr", "postnr", "by", "liggetid")
+
+# Funktion til at finde den hyppigste værdi
+hyppigste <- function(x) {
+  x <- na.omit(x)
+  if (length(x) == 0) return(NA_character_)
+  names(sort(table(x), decreasing = TRUE))[1]
+}
+
+# Funktion til at tælle forekomster
+antal_hyppigste <- function(x) {
+  x <- na.omit(x)
+  if (length(x) == 0) return(NA_integer_)
+  max(table(x))
+}
+
+kategorisk_tabel <- data.frame(
+  Variabel = kategoriske,
+  Hyppigste = sapply(boliger[kategoriske], hyppigste),
+  Antal_forekomster = sapply(boliger[kategoriske], antal_hyppigste),
+  Antal_forskellige = sapply(
+    boliger[kategoriske],
+    function(x) length(unique(na.omit(x)))
+  ),
+  Manglende = sapply(
+    boliger[kategoriske],
+    function(x) sum(is.na(x))
+  )
+)
+
+rownames(kategorisk_tabel) <- NULL
+
+View(kategorisk_tabel)
+
+#2.2 KORRELATION
+korrelation_pris_vs_størrelse<-cor(boliger$størrelse,boliger$pris,use="complete.obs")
+print(korrelation_pris_vs_størrelse)
+
+ggplot(boliger, aes(x = størrelse, y = pris)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(
+    title = "Sammenhæng mellem boligstørrelse og pris",
+    x = "Boligstørrelse (m²)",
+    y = "Boligpris (kr.)"
+  )
+
+#2.3 SIMPLE REGRESSIONER
+
+#RENSNING GJORT I 2.1
+
+#DEFINER Y OG X
+y <- boliger$kvmpris
+x <- boliger$størrelse
+x2 <- boliger$værelser
+x3 <- boliger$opført
+x4 <- boliger$mdudg
+x5 <- boliger$grund
+
+#LR STØRRELSE
+x_størrelse <- lm(y ~ x)
+summary(x_størrelse)
+summary(x_størrelse)$r.squared
+
+#LR VÆRELSER
+x_værelser <- lm(y ~ x2)
+summary(x_værelser)
+summary(x_værelser)$r.squared
+
+#LR OPFØRT
+x_opført <- lm(y ~ x3)
+summary(x_opført)
+summary(x_opført)$r.squared
+
+#LR MÅNEDLIG UDGIFT
+x_mdudg <- lm(y ~ x4)
+summary(x_mdudg)
+summary(x_mdudg)$r.squared
+
+#LR GRUND
+x_grund <- lm(y ~ x5)
+summary(x_grund)
+summary(x_grund)$r.squared
+
+#SAMMENLIGNING AF R2 FOR ALLE FEM REGRESSIONER
+r2_tabel <- data.frame(
+  Variabel = c("Størrelse", "Værelser", "Opførelsesår",
+               "Månedlige udgifter", "Grundareal"),
+  R2 = c(
+    summary(x_størrelse)$r.squared,
+    summary(x_værelser)$r.squared,
+    summary(x_opført)$r.squared,
+    summary(x_mdudg)$r.squared,
+    summary(x_grund)$r.squared
+  )
+)
+
+#HØJESTE R2
+r2_tabel <- r2_tabel[order(-r2_tabel$R2), ]
+
+print(r2_tabel)
+View(r2_tabel)
+
+#KORRELATIONSMATRIX
+udvalgte_variabler<-subset(boliger,select=c(kvmpris,størrelse,grund,værelser,opført,mdudg))
+korrelations_matrix<-cor(udvalgte_variabler,use="complete.obs")
+print(korrelations_matrix)
+
+korr_lang<-as.data.frame(as.table(korrelations_matrix))
+ggplot(korr_lang,aes(x=Var1,y=Var2))+
+  geom_tile(aes(fill=Freq))+
+  geom_text(aes(label=round(Freq,2)),color="black",fontface="bold")+
+  labs(title="korrelationsmatrix",x="",y="",fill="korrelation")+
+  scale_fill_gradient2(
+    low="white",
+    mid="white",
+    high="orange",
+    midpoint=0,
+    limits=c(-1,1)
+  )
+
+#RESIDUALPLOT
+plot(x_størrelse, which = 1)
+plot(x_værelser, which = 1)
+plot(x_opført, which = 1)
+plot(x_mdudg, which = 1)
+plot(x_grund, which = 1)
+
+#3.1 FUNKTIONER TIL TERNINGER
+kastTerning<-function(){
+  sample(1:6,size=25000,replace=T)
+}
+resultat<-kastTerning()
+sum(resultat==5)
+sum(resultat==5)/25000
+
+#3.2 PLOT I
+kastTerning<-function(){
+  sum(sample(1:6,size=6,replace=T))
+}
+resultat<-replicate(10000,kastTerning())
+barplot(table(resultat))
+
+#3.3 PLOT II
+kastTerning<-function(){
+  sum(sample(1:6,size=6,replace=T))
+}
+resultat<-replicate(1000000,kastTerning())
+barplot(table(resultat))
+
+#3.4 LAV DINE EGNE DATA
+tal<-c(1:6)
+tilfældig<-sample(tal)
+tilfældig
+kolonne1<-2:6
+kolonne2<-sample(c(1,2,3,5,6))
+matrix<-cbind(kolonne1,kolonne2)
+
+#4.1 HENT DATA
+View(boliger)
+
+read.csv("Documents/Dataanalyse/boligsiden.csv",sep=",")
+
+klasse_vektor<-rep(c("A", "B", "C", "D"), each = 9)
+uge_vektor<-rep(seq(1, 9), times = 4)
+score_vektor<-sample(c(1:10), size = 36, replace = TRUE)
+opgave_fire_df<-data.frame(
+  klasse = klasse_vektor,
+  uge = uge_vektor,
+  score = score_vektor
+)
+print(opgave_fire_df)
+View(opgave_fire_df)
+
+#4.2 KORRELATION
+opgave_fire2<-data.frame(
+  klasse=character(),
+  uge=numeric(),
+  score=numeric()
+)
+for(i in 1:nrow(opgave_fire_df)){
+  if(i%%3==0){
+    ny_række<-data.frame(
+      klasse=opgave_fire_df$klasse[i],
+      uge=opgave_fire_df$uge[i],
+      score=mean(opgave_fire_df$score[(i-2):i])
+    )
+    opgave_fire2<-rbind(opgave_fire2,ny_række)
+  }
+}
+View(opgave_fire2)
+
+#4.3 KRITISK TÆNKNING
+library(tidyr)
+opgave_fire3<-pivot_wider(
+  opgave_fire2,
+  names_from=klasse,
+  values_from=score
+)
+View(opgave_fire3)
