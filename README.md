@@ -1,1 +1,2 @@
-# OLA-1-5
+#Portefølje R kode
+#OLA 1 - 5
