@@ -1,3 +1,3 @@
-#Portefølje R kode
+# Portefølje R kode
 
-#OLA 1 - 5
+# OLA 1 - 5
