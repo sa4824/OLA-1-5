@@ -1,0 +1,198 @@
+#OLA2
+#Opgave 1 Boliger og DST
+
+#Opgave 1.1 Det første skridt
+
+library(dkstat)
+library(dplyr)
+
+dst_search("postnumre")
+regmeta<-dst_meta("POSTNR1")
+regmeta$variables
+regmeta$values$PNR20
+regmeta$values$KØN
+regmeta$values$ALDER
+regmeta$values$Tid
+
+my_query<-list(
+  PNR20="*",
+  KØN="I alt",
+  ALDER="Alder i alt",
+  Tid="2026"
+)
+dfBy<-dst_get_data("POSTNR1",query=my_query)
+
+dfBy <- dfBy %>%
+  filter(!grepl("Hele landet", PNR20)) %>%
+  mutate(
+    postnr = sub(" .*", "", PNR20),
+    postnr = as.numeric(postnr)
+  )
+
+#tabel med de 10 største postområder målt på antal indbyggere
+
+top10_byer <- dfBy %>%
+  arrange(desc(value)) %>%
+  slice_head(n = 10) %>%
+  mutate(
+    Område = sub("^\\S+\\s+", "", PNR20),
+    Område = sub("\\s*\\(.*\\)$", "", Område)
+  ) %>%
+  select(Område, value) %>%
+  rename(
+    `Antal indbyggere` = value
+  )
+
+View(top10_byer)
+
+#Opgave 1.2 Kategori-variabel
+
+dfBy <- dfBy %>%
+  mutate(
+    bycat = case_when(
+      value < 1000 ~ "landsby",
+      value < 5000 ~ "lille by",
+      value < 20000 ~ "almindelig by",
+      value < 100000 ~ "større by",
+      value >= 100000 ~ "storby"
+    )
+  )
+
+#tabel der fordeler postområder på bykategori og indbyggertal
+
+bycat_tabel <- dfBy %>%
+  mutate(
+    Område = sub("^\\S+\\s+", "", PNR20),
+    Område = sub("\\s*\\(.*\\)$", "", Område),
+    
+    Bykategori = factor(
+      bycat,
+      levels = c(
+        "landsby",
+        "lille by",
+        "almindelig by",
+        "større by",
+        "storby"
+      )
+    )
+  ) %>%
+  group_by(Bykategori) %>%
+  arrange(desc(value), .by_group = TRUE) %>%
+  slice_head(n = 3) %>%
+  ungroup() %>%
+  select(Område, value, Bykategori) %>%
+  rename(
+    Indbyggertal = value
+  )
+
+View(bycat_tabel)
+table(dfBy$bycat, useNA = "ifany")
+
+#Opgave 1.3 Merge de to dataframes
+
+#indlæs boligdata
+bolig <- read.csv(
+  file.choose(),
+  colClasses = c(kvmpris = "character")
+)
+
+#rens kvadratmeterpriser og postnumre
+bolig <- bolig %>%
+  mutate(
+    postnr = as.numeric(postnr),
+    kvmpris = as.numeric(gsub("\\.", "", kvmpris))
+  )
+
+#vælg de variable fra DST, der skal bruges i merge
+dfBy_merge <- dfBy %>%
+  select(postnr, bycat) %>%
+  filter(!is.na(postnr))
+
+#merge via postnummer
+bolig_merge <- bolig %>%
+  left_join(
+    dfBy_merge,
+    by = "postnr",
+    relationship = "many-to-one"
+  )
+
+View(bolig_merge)
+
+#kontrollér merge
+nrow(bolig)
+nrow(bolig_merge)
+sum(is.na(bolig_merge$bycat))
+
+#kontrollér kvadratmeterpriser
+summary(bolig_merge$kvmpris)
+
+
+#Opgave 1.4 Plot
+
+library(ggplot2)
+
+#beregn gennemsnitlig kvm-pris for hver bykategori
+bolig_plot <- bolig_merge %>%
+  filter(!is.na(bycat), !is.na(kvmpris)) %>%
+  group_by(bycat) %>%
+  summarise(
+    kvmpris = mean(kvmpris),
+    antal_boliger = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    bycat = factor(
+      bycat,
+      levels = c(
+        "landsby",
+        "lille by",
+        "almindelig by",
+        "større by",
+        "storby"
+      )
+    )
+  )
+
+#se gennemsnitspriser og antal boliger
+View(bolig_plot)
+
+#lav graf
+ggplot(bolig_plot, aes(x = bycat, y = kvmpris, fill = bycat)) +
+  geom_col(width = 0.7) +
+  geom_text(
+    aes(label = scales::number(
+      kvmpris,
+      accuracy = 1,
+      big.mark = ".",
+      decimal.mark = ","
+    )),
+    vjust = -0.4
+  ) +
+  labs(
+    title = "Gennemsnitlig kvm-pris efter bykategori",
+    x = "Bykategori",
+    y = "Gennemsnitlig kvm-pris (kr./m²)",
+    caption = "Kilde: Danmarks Statistik (POSTNR1), Boligsiden og egne beregninger"
+  ) +
+  scale_y_continuous(
+    labels = scales::label_number(
+      big.mark = ".",
+      decimal.mark = ","
+    ),
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  scale_fill_manual(
+    values = c(
+      "landsby" = "#D6E6F5",
+      "lille by" = "#ADCBE8",
+      "almindelig by" = "#739FCB",
+      "større by" = "#386A9E",
+      "storby" = "#17365D"
+    )
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "none",
+    panel.grid.major.x = element_blank()
+  )
