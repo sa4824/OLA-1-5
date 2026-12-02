@@ -1,0 +1,298 @@
+#Opgave 5
+
+#Opgave 5.1 Eurostat ----------------------------------------
+
+library(eurostat)
+library(tidyverse)
+
+#Hent data fra Eurostat
+raw_data <- get_eurostat(
+  "namq_10_gdp",
+  time_format = "raw",
+  type = "code"
+)
+
+# ælg de ni lande
+countries <- c(
+  "DK", "BE", "NL", "SE", "AT",
+  "DE", "FR", "IT", "ES"
+)
+
+#Filtrer data
+consumption <- raw_data %>%
+  filter(
+    freq == "Q",
+    unit == "CLV20_MEUR",
+    s_adj == "NSA",
+    na_item == "P31_S14_S15",
+    geo %in% countries
+  )
+
+#Beregn årlig realvækst for hvert land
+consumption_growth <- consumption %>%
+  arrange(geo, TIME_PERIOD) %>%
+  group_by(geo) %>%
+  mutate(
+    real_growth = (values / lag(values, 4) - 1) * 100
+  ) %>%
+  ungroup()
+
+#Afgræns perioden til 2000Q1-2026Q3
+growth_5_1 <- consumption_growth %>%
+  filter(
+    TIME_PERIOD >= "2000-Q1",
+    TIME_PERIOD <= "2026-Q3"
+  )
+
+#Kontrollér perioden for hvert land
+growth_5_1 %>%
+  filter(!is.na(real_growth)) %>%
+  group_by(geo) %>%
+  summarise(
+    first_quarter = min(TIME_PERIOD),
+    latest_quarter = max(TIME_PERIOD),
+    observations = n()
+  )
+
+#Graf
+ggplot(growth_5_1, aes(
+  x = TIME_PERIOD,
+  y = real_growth,
+  group = geo,
+  color = geo
+)) +
+  geom_line() +
+  labs(
+    title = "Kvartalsvis årlig realvækst i husholdningernes forbrug",
+    subtitle = "2000 Q1 – 2026 Q3",
+    x = "Kvartal",
+    y = "Årlig realvækst (%)",
+    color = "Land",
+    caption = "Kilde: Eurostat, namq_10_gdp."
+  ) +
+  scale_x_discrete(
+    breaks = function(x) x[seq(1, length(x), by = 20)]
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+#Opgave 5.2 Gennemsnitlig årlig realvækst ----------------------------------------
+
+library(dplyr)
+
+#Beregn den gennemsnitlige realvækst for hvert land
+
+average_growth <- growth_5_1 %>%
+  group_by(geo) %>%
+  summarise(
+    avg_real_growth = mean(real_growth, na.rm = TRUE)
+  )
+
+#Sortér fra højeste til laveste vækst
+
+average_growth <- average_growth %>%
+  arrange(desc(avg_real_growth))
+
+average_growth
+
+#Graf
+
+ggplot(average_growth,
+       aes(x = reorder(geo, avg_real_growth),
+           y = avg_real_growth)) +
+  
+  geom_col(fill = "steelblue") +
+  
+  geom_text(
+    aes(label = sprintf("%.2f%%", avg_real_growth)),
+    hjust = 1.2,
+    color = "white",
+    size = 4
+  ) +
+  
+  coord_flip() +
+  
+  labs(
+    title = "Average annual real consumption growth by country",
+    subtitle = "Q1 2000 – Q3 2026",
+    x = "Country",
+    y = "Average annual real growth (%)",
+    caption = "Source: Eurostat. Own calculations."
+  ) +
+  
+  theme_minimal()
+
+#Opgave 5.3 Coronakrisen som outlier ----------------------------------------
+
+#Undersøg udviklingen omkring Coronakrisen
+
+corona_check <- growth_5_1 %>%
+  filter(
+    TIME_PERIOD >= "2018-Q1",
+    TIME_PERIOD <= "2023-Q4"
+  )
+
+corona_check
+
+#Graf over udviklingen omkring Coronakrisen
+
+ggplot(corona_check,
+       aes(x = TIME_PERIOD,
+           y = real_growth,
+           group = geo,
+           color = geo)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Annual real consumption growth around the Corona crisis",
+    x = "Quarter",
+    y = "Annual real growth (%)",
+    color = "Country"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 90, hjust = 1)
+  )
+
+#Fjern Corona-perioden 2020Q1-2021Q4
+
+growth_no_covid <- growth_5_1 %>%
+  filter(
+    !(TIME_PERIOD >= "2020-Q1" &
+        TIME_PERIOD <= "2021-Q4")
+  )
+
+#Beregn gennemsnitlig realvækst uden Corona
+
+average_no_covid <- growth_no_covid %>%
+  group_by(geo) %>%
+  summarise(
+    avg_no_covid = mean(real_growth, na.rm = TRUE)
+  )
+
+average_no_covid
+
+#Sammenlign gennemsnit med og uden Corona
+
+covid_effect <- average_growth %>%
+  select(geo, avg_with_covid = avg_real_growth) %>%
+  left_join(average_no_covid, by = "geo") %>%
+  mutate(
+    difference = avg_no_covid - avg_with_covid
+  ) %>%
+  arrange(desc(abs(difference)))
+
+covid_effect
+
+#Udvælg relevante kolonner
+
+covid_comparison <- covid_effect %>%
+  select(geo, avg_with_covid, avg_no_covid)
+
+#Omstrukturér data til grafen
+
+covid_comparison_long <- covid_comparison %>%
+  pivot_longer(
+    cols = c(avg_with_covid, avg_no_covid),
+    names_to = "scenario",
+    values_to = "average_growth"
+  )
+
+covid_comparison_long
+
+#Graf med og uden Corona-perioden
+
+ggplot(covid_comparison_long,
+       aes(x = geo,
+           y = average_growth,
+           fill = scenario)) +
+  geom_col(position = "dodge") +
+  labs(
+    title = "Average real consumption growth with and without the Corona period",
+    x = "Country",
+    y = "Average annual real growth (%)",
+    fill = "Scenario",
+    caption = "Source: Eurostat, namq_10_gdp. Own calculations."
+  ) +
+  theme_minimal()
+
+#Opgave 5.4 Effekt af Corona på forbruget ----------------------------------------
+
+library(tidyverse)
+
+#Vælg sæson- og kalenderkorrigerede data for de ni lande
+
+consumption_5_4 <- raw_data %>%
+  filter(
+    freq == "Q",
+    unit == "CLV20_MEUR",
+    s_adj == "SCA",
+    na_item == "P31_S14_S15",
+    geo %in% countries
+  )
+
+#Beregn kvartalsvis realvækst
+
+growth_5_4 <- consumption_5_4 %>%
+  arrange(geo, TIME_PERIOD) %>%
+  group_by(geo) %>%
+  mutate(
+    quarterly_growth = (values / lag(values, 1) - 1) * 100
+  ) %>%
+  ungroup()
+
+#Afgræns analyseperioden
+
+growth_period_5_4 <- growth_5_4 %>%
+  filter(
+    TIME_PERIOD >= "2020-Q1",
+    TIME_PERIOD <= "2026-Q3"
+  )
+
+#Kontrollér datadækningen for hvert land
+
+data_coverage_5_4 <- growth_period_5_4 %>%
+  filter(!is.na(quarterly_growth)) %>%
+  group_by(geo) %>%
+  summarise(
+    first_quarter = min(TIME_PERIOD),
+    latest_quarter = max(TIME_PERIOD),
+    observations = n()
+  )
+
+data_coverage_5_4
+
+#Beregn gennemsnitlig kvartalsvis realvækst
+
+average_growth_5_4 <- growth_period_5_4 %>%
+  group_by(geo) %>%
+  summarise(
+    average_growth = mean(quarterly_growth, na.rm = TRUE)
+  ) %>%
+  arrange(average_growth)
+
+average_growth_5_4
+
+#Graf
+
+ggplot(average_growth_5_4,
+       aes(x = reorder(geo, average_growth),
+           y = average_growth)) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = sprintf("%.2f%%", average_growth)),
+    hjust = 1.2,
+    color = "white",
+    size = 4
+  ) +
+  coord_flip() +
+  labs(
+    title = "Average quarterly real consumption growth by country",
+    subtitle = "Q1 2020 – Q3 2026",
+    x = "Country",
+    y = "Average quarterly real growth (%)",
+    caption = "Source: Eurostat, namq_10_gdp. Own calculations."
+  ) +
+  theme_minimal()
