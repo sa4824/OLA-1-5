@@ -1,0 +1,154 @@
+#Opgave 3
+
+#Opgave 3.1 – Modellens forudsigelser ----------------------------------------
+
+#Beregn modellernes estimerede værdier
+
+data_hush <- data_hush %>%
+  mutate(
+    vækst_hat_DI = predict(model_di_22),
+    vækst_hat_DST = predict(model_dst_22)
+  )
+
+#Vælg de relevante kolonner
+
+resultat_3_1 <- data_hush %>%
+  select(kvartal, vækst, vækst_hat_DI, vækst_hat_DST)
+
+#Vis de seneste 10 kvartaler
+
+View(tail(resultat_3_1, 10))
+
+#Opgave 3.2 – Residualer ----------------------------------------
+
+library(ggplot2)
+
+#Beregn residualer: faktisk værdi - estimeret værdi
+
+data_hush <- data_hush %>%
+  mutate(
+    residual_DI = vækst - vækst_hat_DI,
+    residual_DST = vækst - vækst_hat_DST
+  )
+
+#Residualplot for DI-modellen
+
+ggplot(data_hush, aes(x = vækst_hat_DI, y = residual_DI)) +
+  geom_point(color = "blue") +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  labs(
+    title = "Residualplot for DI-modellen",
+    x = "Estimeret årlig realvækst (Ŷ)",
+    y = "Residual (procentpoint)"
+  ) +
+  theme_minimal()
+
+#Residualplot for DST-modellen
+
+ggplot(data_hush, aes(x = vækst_hat_DST, y = residual_DST)) +
+  geom_point(color = "blue") +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  labs(
+    title = "Residualplot for DST-modellen",
+    x = "Estimeret årlig realvækst (Ŷ)",
+    y = "Residual (procentpoint)"
+  ) +
+  theme_minimal()
+
+#Vælg kvartaler til x-aksen (hvert andet år)
+
+akse <- data_hush$kvartal[seq(1, nrow(data_hush), by = 8)]
+
+#Residualer over tid for DI-modellen
+
+ggplot(data_hush, aes(x = kvartal, y = residual_DI, group = 1)) +
+  geom_line() +
+  geom_point() +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_x_discrete(breaks = akse) +
+  labs(
+    title = "Residualer over tid for DI-modellen",
+    x = "Kvartal",
+    y = "Residual (procentpoint)"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+#Residualer over tid for DST-modellen
+
+ggplot(data_hush, aes(x = kvartal, y = residual_DST, group = 1)) +
+  geom_line() +
+  geom_point() +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  scale_x_discrete(breaks = akse) +
+  labs(
+    title = "Residualer over tid for DST-modellen",
+    x = "Kvartal",
+    y = "Residual (procentpoint)"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+#Opgave 3.3 – RSS og TSS ----------------------------------------
+
+#Beregn RSS: summen af de kvadrerede residualer
+
+RSS_DI <- sum(data_hush$residual_DI^2)
+RSS_DST <- sum(data_hush$residual_DST^2)
+
+#Beregn TSS: den samlede kvadrerede variation
+
+mean_vaekst <- mean(data_hush$vækst)
+
+TSS <- sum((data_hush$vækst - mean_vaekst)^2)
+
+#Vis resultaterne
+
+RSS_DI
+RSS_DST
+TSS
+
+#Beregn de kvadrerede residualer
+
+beregning_3_3 <- data_hush %>%
+  mutate(
+    DI_residual_i_anden = residual_DI^2,
+    DST_residual_i_anden = residual_DST^2
+  )
+
+#Vis de seneste 5 kvartaler
+
+tabel_3_3 <- beregning_3_3 %>%
+  select(kvartal, vækst,
+         residual_DI, DI_residual_i_anden,
+         residual_DST, DST_residual_i_anden) %>%
+  tail(5)
+
+View(tabel_3_3)
+
+#Kontrollér RSS med modellernes residualer
+
+sum(residuals(model_di_22)^2)
+sum(residuals(model_dst_22)^2)
+
+#Opgave 3.4 – Forklaringsgraden ----------------------------------------
+
+#Beregn forklaringsgraden: R² = 1 - RSS / TSS
+
+R2_DI <- 1 - RSS_DI / TSS
+R2_DST <- 1 - RSS_DST / TSS
+
+#Vis forklaringsgraden som decimaler
+
+R2_DI
+R2_DST
+
+#Vis forklaringsgraden i procent
+
+R2_DI * 100
+R2_DST * 100
+
+#Kontrollér med regressionsmodellernes R²
+
+summary(model_di_22)$r.squared
+summary(model_dst_22)$r.squared
