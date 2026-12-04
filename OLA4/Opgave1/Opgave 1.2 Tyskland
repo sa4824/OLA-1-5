@@ -1,0 +1,416 @@
+# OLA 4 – Opgave 1.2: ER DET BILLIGERE AT KØBE ID.4 I TYSKLAND?
+
+# DEL A: Scrape VW ID.4 fra AutoScout24 (Tyskland)       
+# DEL B: Sammenlign med Bilbasen (id4_biler_ren6.rds)     
+
+# Scrapingen tager lang tid. Når den er kørt en gang, kan man springe
+# DEL A over og nøjes med at køre DEL B, som læser den gemte fil.
+
+library(chromote)
+library(rvest)
+library(logr)
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(ggplot2)
+
+#DEL A: SCRAPE AUTOSCOUT24
+# Samme serie som Bilbasen: VW ID.4, el, kun forhandlere (custtype=D)
+# Ca. 1.745 biler = 88 sider à 20 biler
+
+# init log og chromote
+log_open(file_name = "autoscout_log")
+b <- ChromoteSession$new()
+
+baseurl = "https://www.autoscout24.com/lst/volkswagen/id-4/ft_electric?custtype=D&cy=D&damaged_listing=exclude&desc=0&ocs_listing=include&powertype=kw&sort=standard&ustate=N%2CU&atype=C&mcat=ma74mo75645&page="
+limit = 90   # 1.745 biler / 20 pr. side = 88 sider + lidt ekstra. Løkken stopper selv
+
+# åbn side 1 og vis browseren
+b$Page$navigate(paste0(baseurl, 1))
+Sys.sleep(5)
+b$view()
+
+#A1: TEST PÅ ÉN BIL
+
+html <- b$Runtime$evaluate("document.documentElement.outerHTML")$result$value
+page <- read_html(html)
+
+carlist = page %>% html_elements("article[data-guid]")
+length(carlist)
+
+testbil = carlist[[1]]
+testbil %>% html_attr("data-guid")
+testbil %>% html_attr("data-price")
+testbil %>% html_attr("data-mileage")
+testbil %>% html_attr("data-first-registration")
+testbil %>% html_attr("data-model")
+testbil %>% html_element("a") %>% html_attr("href")
+
+#A2: HENT ALLE SIDER
+
+autodf = data.frame()
+
+for (i in 1:limit) {
+  url = paste0(baseurl, i)
+  b$Page$navigate(url)
+  Sys.sleep(sample(3:7, 1, replace = F))
+  
+  html <- b$Runtime$evaluate("document.documentElement.outerHTML")$result$value
+  page <- read_html(html)
+  log_print(url)
+  
+  carlist = page %>% html_elements("article[data-guid]")
+  
+  if (length(carlist) == 0) break                                     # ingen biler -> færdig
+  
+  nye_id = carlist %>% html_attr("data-guid")
+  if (nrow(autodf) > 0 && all(nye_id %in% autodf$carid)) break        # samme side igen -> færdig
+  
+  tryCatch({
+    tmpdf = data.frame(
+      carid       = nye_id,
+      model       = carlist %>% html_attr("data-model"),
+      pris_eur    = carlist %>% html_attr("data-price"),
+      km          = carlist %>% html_attr("data-mileage"),
+      foerste_reg = carlist %>% html_attr("data-first-registration"),
+      titel       = carlist %>% html_element("h2") %>% html_text2(),
+      link        = carlist %>% html_element("a") %>% html_attr("href")
+    )
+    autodf = rbind(autodf, tmpdf)
+    print(paste("Side", i, "-", nrow(autodf), "biler"))
+  }, error = function(e){
+    log_print(paste("Error at side", i, ":", conditionMessage(e)))
+  })
+}
+
+saveRDS(autodf, "autoscout_raa.rds")
+b$close()
+log_close()
+
+#A3: RENS OG GEM
+
+autodf = autodf %>% distinct(carid, .keep_all = TRUE)    # fjern dubletter
+
+autodf$pris_eur   = as.numeric(autodf$pris_eur)
+autodf$km         = as.numeric(autodf$km)
+autodf$aar        = as.numeric(str_extract(autodf$foerste_reg, "\\d{4}"))
+autodf$link       = paste0("https://www.autoscout24.com", autodf$link)
+autodf$scrapedate = Sys.Date()
+
+autodf = autodf %>% filter(km > 100)                     # fjern helt nye biler (0-100 km)
+
+nrow(autodf)
+summary(autodf$pris_eur)
+summary(autodf$km)
+table(autodf$aar)
+
+saveRDS(autodf, paste0("autoscout_id4_", Sys.Date(), ".rds"))
+
+#DEL B: SAMMENLIGN DANMARK OG TYSKLAND
+
+#Trin 1 INDLÆS DATA 
+
+dk = readRDS("id4_biler_ren6.rds")                
+de = readRDS("autoscout_id4_2026-11-15.rds")      
+
+#Trin 2 "Ny" bil i momsloven: højst 6.000 km eller under 6 måneder gammel -> tages fra.
+# Reglen bruges på BÅDE de danske og de tyske biler, så vi sammenligner ens biler.
+
+eurkurs        = 7.46     # kr. pr. euro
+importudgift   = 10000    # transport, syn og nummerplader (vores skøn)
+afgiftsgraense = 419000   # elbiler under ca. 419.000 kr. betaler ikke registreringsafgift i 2026
+graense_dato   = as.Date("2026-11-15") - 183   # 6 måneder før scrape
+
+#Danmark
+
+dk$foerste_reg = str_extract(dk$details, "^\\d{1,2}/\\d{4}")
+dk$reg_dato    = as.Date(paste0("1/", dk$foerste_reg), format = "%d/%m/%Y")
+dk$ny_moms     = dk$km <= 6000 | dk$reg_dato > graense_dato
+
+nrow(dk)                          
+dk = dk %>% filter(!ny_moms)
+nrow(dk)                          
+
+# Tyskland
+de$reg_dato = as.Date(paste0("01-", de$foerste_reg), format = "%d-%m-%Y")
+de$ny_moms  = de$km <= 6000 | de$reg_dato > graense_dato
+
+#Trin 3:  GØR DEN TYSKE PRIS TIL EN DANSK PRIS 
+
+de_brugt = de %>% filter(!ny_moms, pris_eur * eurkurs < afgiftsgraense)
+de_brugt$dk_pris = de_brugt$pris_eur * eurkurs + importudgift
+
+#FÆLLES UDSEENDE TIL DIAGRAMMERNE
+
+graa     = "#CFC8BB"   # Danmark (sand)
+blaa     = "#1F4E79"   # Tyskland (mørkeblå)
+lyseblaa = "#8FB3D9"   # import
+linje    = "#9AA9B8"   # linjer i diagram 2
+tekst    = "#1E2A38"   # mørk tekst
+baggrund = "white"     # hvid baggrund
+
+kilde = "Kilde: Bilbasen.dk, AutoScout24.com og egne beregninger (nov. 2026)"
+
+# danske tal: 257.000 og 6,4
+kr  = function(x) format(round(x), big.mark = ".", decimal.mark = ",", trim = TRUE)
+pct = function(x) format(round(x, 1), nsmall = 1, decimal.mark = ",", trim = TRUE)
+
+mit_tema = theme_minimal(base_size = 12) +
+  theme(plot.title    = element_text(face = "bold", size = 17, color = tekst),
+        plot.subtitle = element_text(color = "grey45", size = 11.5, margin = margin(b = 15)),
+        plot.caption  = element_text(color = "grey60", size = 8.5, hjust = 0, margin = margin(t = 15)),
+        plot.title.position   = "plot",
+        plot.caption.position = "plot",
+        axis.title = element_text(color = "grey45", size = 10),
+        axis.text  = element_text(color = "grey40"),
+        panel.grid.minor = element_blank(),
+        legend.position  = "none",
+        plot.background  = element_rect(fill = baggrund, color = NA),
+        panel.background = element_rect(fill = baggrund, color = NA),
+        legend.key.size  = unit(0.5, "cm"),
+        legend.text      = element_text(size = 11, color = tekst),
+        plot.margin = margin(20, 25, 12, 20))
+
+#### DIAGRAM 1: HVOR MEGET SPARER MAN?
+# Vi sammenligner biler med samme årgang og samme km (grupper med mindst 10 biler i hvert land)
+# og tager gennemsnittet, vægtet efter antal danske biler.
+
+km_grupper = c(0, 25000, 50000, 75000, 100000, Inf)
+dk$km_gruppe       = cut(dk$km, km_grupper)
+de_brugt$km_gruppe = cut(de_brugt$km, km_grupper)
+
+celler = inner_join(
+  dk %>% group_by(aar, km_gruppe) %>% summarise(n_dk = n(), pris_dk = median(price), .groups = "drop"),
+  de_brugt %>% group_by(aar, km_gruppe) %>% summarise(n_de = n(), pris_de = median(dk_pris), .groups = "drop"),
+  by = c("aar", "km_gruppe")) %>%
+  filter(n_dk >= 10, n_de >= 10, aar >= 2021, aar <= 2025)
+
+nrow(celler)                                 
+sum(celler$pris_de < celler$pris_dk)         
+
+pris_dk   = weighted.mean(celler$pris_dk, celler$n_dk)   
+pris_de   = weighted.mean(celler$pris_de, celler$n_dk)   
+spar      = pris_dk - pris_de                            
+spar_pct  = spar / pris_dk * 100                         
+c(pris_dk, pris_de, spar, spar_pct)
+
+regnestykke = data.frame(
+  koeb = c("Køb i Danmark", "Køb i Tyskland", "Køb i Tyskland"),
+  del  = c("Danmark", "Tyskland", "Import 10.000 kr."),
+  kr   = c(pris_dk, pris_de - importudgift, importudgift))
+regnestykke$koeb = factor(regnestykke$koeb, levels = c("Køb i Tyskland", "Køb i Danmark"))
+regnestykke$del  = factor(regnestykke$del,  levels = c("Danmark", "Tyskland", "Import 10.000 kr."))
+
+diagram1 = ggplot(regnestykke, aes(x = kr / 1000, y = koeb, fill = del)) +
+  geom_col(width = 0.55, position = position_stack(reverse = TRUE)) +
+  # procent inden i søjlerne
+  annotate("text", x = pris_dk / 2000, y = "Køb i Danmark", label = "100 %", size = 4, color = tekst) +
+  annotate("text", x = (pris_de - importudgift) / 2000, y = "Køb i Tyskland",
+           label = paste0(pct(spar_pct), " % billigere"), color = "white", fontface = "bold", size = 4.6) +
+  # pris for enden af søjlerne
+  annotate("text", x = pris_dk / 1000 + 4, y = "Køb i Danmark", hjust = 0,
+           label = paste0(kr(round(pris_dk, -3)), " kr."), fontface = "bold", size = 4.3, color = tekst) +
+  annotate("text", x = pris_de / 1000 + 4, y = "Køb i Tyskland", hjust = 0,
+           label = paste0(kr(round(pris_de, -3)), " kr."), fontface = "bold", size = 4.3, color = tekst) +
+  scale_fill_manual(values = c("Danmark" = graa, "Tyskland" = blaa, "Import 10.000 kr." = lyseblaa)) +
+  scale_x_continuous(limits = c(0, 310), expand = c(0, 0)) +
+  labs(title = paste0("Du sparer ca. ", kr(round(spar, -3)), " kr. ved at købe i Tyskland"),
+       subtitle = "Medianpris for en brugt VW ID.4 med samme årgang og km. Registreringsafgift: 0 kr.",
+       x = NULL, y = NULL, fill = NULL, caption = kilde) +
+  mit_tema +
+  theme(legend.position = "top", legend.justification = "left",   # feltet: grå = Danmark, blå = Tyskland
+        panel.grid = element_blank(),
+        axis.text.x = element_blank(),
+        axis.text.y = element_text(size = 12.5, color = tekst))
+
+diagram1
+
+#DIAGRAM 2: GÆLDER DET FOR ALLE ÅRGANGE?
+# Venstre prik = typisk dansk pris, højre prik = typisk tysk pris (inkl. import).
+# Når linjen går nedad, er Tyskland billigst.
+
+pr_aar = inner_join(
+  dk %>% filter(aar >= 2021, aar <= 2025) %>% group_by(aar) %>% summarise(Danmark = median(price)),
+  de_brugt %>% filter(aar >= 2021, aar <= 2025) %>% group_by(aar) %>% summarise(Tyskland = median(dk_pris)),
+  by = "aar") %>%
+  mutate(spar_pct = (Danmark - Tyskland) / Danmark * 100,
+         tekst    = ifelse(spar_pct >= 0.05, paste0(pct(spar_pct), " % billigere"), "samme pris"))
+pr_aar
+
+pr_aar_lang = pr_aar %>%
+  pivot_longer(c(Danmark, Tyskland), names_to = "land", values_to = "pris") %>%
+  mutate(x = ifelse(land == "Danmark", 1, 2))
+
+top = max(pr_aar_lang$pris) / 1000 + 25
+
+diagram2 = ggplot(pr_aar_lang, aes(x = x, y = pris / 1000, group = aar)) +
+  geom_line(color = linje, linewidth = 1.1) +
+  geom_point(aes(color = land), size = 4.5) +
+  scale_color_manual(values = c("Danmark" = graa, "Tyskland" = blaa)) +
+  geom_text(data = pr_aar, aes(x = 1, y = Danmark / 1000, label = paste0(aar, "     ", round(Danmark / 1000))),
+            inherit.aes = FALSE, hjust = 1, nudge_x = -0.06, size = 3.8, color = tekst) +
+  geom_text(data = pr_aar, aes(x = 2, y = Tyskland / 1000, label = paste0(round(Tyskland / 1000), "     ", tekst)),
+            inherit.aes = FALSE, hjust = 0, nudge_x = 0.06, size = 3.8, color = tekst) +
+  annotate("text", x = c(1, 2), y = top, label = c("Danmark", "Tyskland"),
+           fontface = "bold", size = 4.3, color = c("#8C8475", blaa)) +
+  scale_x_continuous(limits = c(0.3, 2.9)) +
+  labs(title = "Tyskland er billigst – undtagen for de nyeste biler",
+       subtitle = "Medianpris i tusind kr. for hver årgang. Tysk pris er inkl. import.",
+       x = NULL, y = NULL, caption = kilde) +
+  mit_tema +
+  theme(panel.grid = element_blank(), axis.text = element_blank())
+diagram2
+
+#DIAGRAM 3: GÆLDER DET, UANSET HVOR LANGT BILEN HAR KØRT?
+# Bilerne deles i 5 km-grupper. For hver gruppe: typisk pris i Danmark og i Tyskland.
+
+km_navne = c("0-25.000 km", "25-50.000 km", "50-75.000 km", "75-100.000 km", "over 100.000 km")
+dk$km_navn       = cut(dk$km, km_grupper, labels = km_navne)
+de_brugt$km_navn = cut(de_brugt$km, km_grupper, labels = km_navne)
+
+pr_km = inner_join(
+  dk %>% group_by(km_navn) %>% summarise(Danmark = median(price)),
+  de_brugt %>% group_by(km_navn) %>% summarise(Tyskland = median(dk_pris)),
+  by = "km_navn") %>%
+  mutate(spar_pct = (Danmark - Tyskland) / Danmark * 100,
+         top      = pmax(Danmark, Tyskland))
+pr_km
+
+pr_km_lang = pr_km %>%
+  pivot_longer(c(Danmark, Tyskland), names_to = "land", values_to = "pris")
+
+diagram3 = ggplot(pr_km_lang, aes(x = km_navn, y = pris / 1000, fill = land)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  geom_text(aes(label = round(pris / 1000)), position = position_dodge(width = 0.8),
+            vjust = -0.5, size = 3.3, color = "grey45") +
+  geom_text(data = pr_km, aes(x = km_navn, y = top / 1000 + 58, label = paste0(pct(spar_pct), " % billigere")),
+            inherit.aes = FALSE, fontface = "bold", size = 3.7, color = tekst) +
+  scale_fill_manual(values = c("Danmark" = graa, "Tyskland" = blaa)) +
+  scale_y_continuous(limits = c(0, 415), expand = c(0, 0)) +
+  labs(title = "Tyskland er billigst, uanset hvor langt bilen har kørt",
+       subtitle = "Medianpris i tusind kr. Tysk pris er inkl. import.",
+       x = NULL, y = NULL, fill = NULL, caption = kilde) +
+  mit_tema +
+  theme(legend.position = "top", legend.justification = "left",
+        panel.grid = element_blank(),
+        axis.text.y = element_blank(),
+        axis.text.x = element_text(size = 11.5, color = tekst, face = "bold",
+                                   margin = margin(t = 10)))   # mere afstand til søjlerne
+diagram3
+
+#Ekstra Analyse: AFHÆNGER BESPARELSEN AF, HVORDAN VI VÆGTER?
+# Vores hovedresultat vægter de 17 grupper efter antal danske biler.
+# Her tjekker vi to andre måder. Giver de næsten det samme, er resultatet robust.
+
+celler$spar_pct = (celler$pris_dk - celler$pris_de) / celler$pris_dk * 100
+
+weighted.mean(celler$spar_pct, celler$n_dk)   # vægtet efter danske biler (hovedresultat)
+weighted.mean(celler$spar_pct, celler$n_de)   # vægtet efter tyske biler
+mean(celler$spar_pct)                         # alle grupper tæller lige meget
+
+#EKSTRA 2: HVOR HURTIGT FALDER EN ID.4 I PRIS?
+# Medianpris pr. årgang. Den tyske pris er UDEN import, så vi kun ser bilens egen værdi.
+
+vaerdifald = inner_join(
+  dk %>% filter(aar >= 2021, aar <= 2025) %>% group_by(aar) %>% summarise(Danmark = median(price)),
+  de_brugt %>% filter(aar >= 2021, aar <= 2025) %>% group_by(aar) %>% summarise(Tyskland = median(pris_eur * eurkurs)),
+  by = "aar") %>%
+  arrange(desc(aar))
+
+# pris i procent af en 2025-model
+vaerdifald$dk_pct = round(vaerdifald$Danmark  / vaerdifald$Danmark[vaerdifald$aar == 2025]  * 100)
+vaerdifald$de_pct = round(vaerdifald$Tyskland / vaerdifald$Tyskland[vaerdifald$aar == 2025] * 100)
+vaerdifald
+
+# gennemsnitligt værdifald pr. år over 4 år (fra 2025- til 2021-model)
+(1 - (vaerdifald$dk_pct[vaerdifald$aar == 2021] / 100)^(1/4)) * 100   # Danmark
+(1 - (vaerdifald$de_pct[vaerdifald$aar == 2021] / 100)^(1/4)) * 100   # Tyskland
+
+#EKSTRA ANALYSE 
+
+#DIAGRAM 4: HVAD SKER DER, NÅR DEN NYE AFGIFT KOMMER I 2027? 
+
+#Registreringsafgift for elbiler (Skatteministeriets regnemetode, 2026-satser, afrundet):
+#1) almindelig afgift: 25 % op til 76.400 kr., 85 % op til 237.400 kr., 150 % af resten, minus 25.500 kr.
+#2) elbil-rabat: gang med en indfasningsprocent og træk et ekstra bundfradrag fra
+#2026: 40 % og 161.100 kr. -> afgiftsfri op til ca. 419.000 kr.
+#2027: 48 % og 155.400 kr. -> afgiftsfri op til ca. 366.000 kr.
+
+#Det er vores egen tilnærmelse: de præcise beløb reguleres hvert år.
+
+alm_afgift = function(vaerdi) {
+  0.25 * pmin(vaerdi, 76400) +
+    0.85 * pmax(pmin(vaerdi, 237400) - 76400, 0) +
+    1.50 * pmax(vaerdi - 237400, 0) - 25500
+}
+afgift_2026 = function(vaerdi) pmax(0, 0.40 * alm_afgift(vaerdi) - 161100)
+afgift_2027 = function(vaerdi) pmax(0, 0.48 * alm_afgift(vaerdi) - 155400)
+
+afgift_2026(c(366000, 419000, 450000))   # 0, ca. 0, ca. 19.000
+afgift_2027(c(366000, 419000, 450000))   # 0, ca. 38.000, ca. 60.000
+
+# kurver for biler mellem 300.000 og 500.000 kr.
+kurve = data.frame(vaerdi = seq(300000, 500000, by = 1000))
+kurve$regler_2026 = afgift_2026(kurve$vaerdi)
+kurve$regler_2027 = afgift_2027(kurve$vaerdi)
+kurve_lang = kurve %>%
+  pivot_longer(c(regler_2026, regler_2027), names_to = "regler", values_to = "afgift") %>%
+  mutate(regler = ifelse(regler == "regler_2026", "Regler 2026", "Regler 2027"))
+
+diagram4 = ggplot(kurve_lang, aes(x = vaerdi / 1000, y = afgift / 1000, color = regler)) +
+  geom_line(linewidth = 1.6) +
+  annotate("point", x = c(366, 419), y = 0, size = 3.5, color = c(blaa, "#8C8475")) +
+  annotate("text",  x = c(366, 419), y = 6, label = c("366.000", "419.000"),
+           fontface = "bold", size = 3.6, color = c(blaa, "#8C8475")) +
+  scale_color_manual(values = c("Regler 2026" = graa, "Regler 2027" = blaa)) +
+  labs(title = "Fra 2027 betaler elbiler afgift allerede fra 366.000 kr.",
+       subtitle = "Registreringsafgift for en elbil efter bilens værdi.",
+       x = "Bilens værdi i tusind kr.", y = "Registreringsafgift i tusind kr.", color = NULL,
+       caption = "Kilde: Skatteministeriet, FDM og egne beregninger (nov. 2026)") +
+  mit_tema +
+  theme(legend.position = "top", legend.justification = "left",
+        panel.grid.major.x = element_blank())
+diagram4
+
+#DIAGRAM 5: HVOR MANGE TYSKE BILER RAMMES?
+#Alle brugte tyske biler (også dem over 419.000 kr.). Værdi = pris i kr. uden import.
+
+de_alle = de %>% filter(!ny_moms)
+de_alle$vaerdi    = de_alle$pris_eur * eurkurs
+de_alle$afgift27  = afgift_2027(de_alle$vaerdi)
+de_alle$betaler   = ifelse(de_alle$afgift27 > 0, "Skal betale afgift", "Ingen afgift")
+
+table(de_alle$betaler)                      # ca. 23 af 1.488 biler
+mean(de_alle$afgift27[de_alle$afgift27 > 0])  # gennemsnitlig afgift for dem, der betaler
+
+# ændrer det besparelsen? Vi lægger 2027-afgiften oven i den tyske pris og regner igen
+de_brugt$dk_pris_2027 = de_brugt$dk_pris + afgift_2027(de_brugt$pris_eur * eurkurs)
+celler_2027 = inner_join(
+  dk %>% group_by(aar, km_gruppe) %>% summarise(n_dk = n(), pris_dk = median(price), .groups = "drop"),
+  de_brugt %>% group_by(aar, km_gruppe) %>% summarise(n_de = n(), pris_de = median(dk_pris_2027), .groups = "drop"),
+  by = c("aar", "km_gruppe")) %>%
+  filter(n_dk >= 10, n_de >= 10, aar >= 2021, aar <= 2025)
+weighted.mean(celler_2027$pris_dk - celler_2027$pris_de, celler_2027$n_dk)   # før: stadig ca. 9.200 kr.
+
+antal_betaler = sum(de_alle$afgift27 > 0)
+
+diagram5 = ggplot(de_alle, aes(x = vaerdi / 1000, fill = betaler)) +
+  geom_histogram(binwidth = 10, boundary = 0, color = "white") +
+  geom_vline(xintercept = 366, linetype = "dashed", color = blaa) +
+  annotate("text", x = 370, y = Inf, vjust = 1.5, hjust = 0, label = "Grænse 2027:\n366.000 kr.",
+           fontface = "bold", size = 3.6, color = blaa) +
+  scale_fill_manual(values = c("Ingen afgift" = graa, "Skal betale afgift" = blaa)) +
+  labs(title = paste0("Kun ", antal_betaler, " af ", kr(nrow(de_alle)), " tyske ID.4 skal betale afgift i 2027"),
+       subtitle = "Antal tyske biler efter pris. Blå = skal betale afgift med 2027-reglerne.",
+       x = "Pris i tusind kr. (uden import)", y = NULL, fill = NULL,
+       caption = "Kilde: AutoScout24.com, Skatteministeriet og egne beregninger (nov. 2026)") +
+  mit_tema +
+  theme(legend.position = "top", legend.justification = "left",
+        panel.grid = element_blank(), axis.text.y = element_blank())
+diagram5
+
+ggsave("diagram1_besparelse.png",  diagram1, width = 8, height = 4.5, dpi = 300, bg = baggrund)
+ggsave("diagram2_aargange.png",    diagram2, width = 8, height = 5,   dpi = 300, bg = baggrund)
+ggsave("diagram3_pris_og_km.png",  diagram3, width = 8, height = 5,   dpi = 300, bg = baggrund)
+ggsave("diagram4_afgift_2026_2027.png", diagram4, width = 8, height = 5, dpi = 300, bg = baggrund)
+ggsave("diagram5_hvem_betaler_2027.png", diagram5, width = 8, height = 5, dpi = 300, bg = baggrund)
