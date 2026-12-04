@@ -1,0 +1,170 @@
+# OPGAVE 1.3 - POWER
+# Formål: At undersøge, om vi kan webscrape Powers kampagneside
+
+# 1. Indlæs pakker
+
+library(chromote)
+library(stringr)
+
+# 2. Åbn Powers kampagneside
+
+url <- "https://www.power.dk/kampagne/aktuelt/"
+
+b <- ChromoteSession$new()
+
+b$Page$navigate(url)
+
+# Vent 5 sekunder, så hjemmesiden kan indlæses
+Sys.sleep(5)
+
+# 3. Afvis cookies
+
+# Find og klik på knappen "Afvis alle", hvis den findes
+b$Runtime$evaluate(
+  "Array.from(document.querySelectorAll('button')).find(x => x.textContent.trim() === 'Afvis alle')?.click()"
+)
+
+# Vent på, at siden opdateres
+Sys.sleep(3)
+
+# 4. Opret en tom vektor til produkterne
+
+# Her gemmer vi produktteksterne, efterhånden som vi finder dem
+power_data <- character()
+
+# 5. Scroll gennem hjemmesiden og indsaml produkter
+
+# Power indlæser nogle produkter, når vi scroller ned
+# Derfor indsamler vi produkterne efter hvert scroll
+
+start_time <- Sys.time()
+
+for (i in 1:10) {
+  
+  # Scroll længere ned for hver gentagelse (1000 pixels)
+  b$Runtime$evaluate(
+    paste0("window.scrollTo(0, ", i * 1000, ")")
+  )
+  
+  # Vent 3 sekunder, så nye produkter kan indlæses
+  Sys.sleep(3)
+  
+  # Find produktelementerne og hent deres tekst
+  new_products <- b$Runtime$evaluate(
+    "Array.from(document.querySelectorAll('pwr-product-item-wrapper')).map(x => x.innerText)",
+    returnByValue = TRUE
+  )$result$value
+  
+  # Omdan resultatet til en almindelig tekstvektor
+  new_products <- unlist(new_products)
+  
+  # Fjern tomme produkttekster
+  new_products <- new_products[nzchar(new_products)]
+  
+  # Tilføj nye produkter og fjern dubletter
+  power_data <- unique(c(power_data, new_products))
+  
+  # Vis hvor mange produkter vi har indsamlet
+  cat("Scroll", i, "af 10 -",
+      length(power_data), "produkter indsamlet\n")
+}
+
+# 6. Beregn hvor lang tid scraping tog
+
+scrape_time <- Sys.time() - start_time
+
+print(scrape_time)
+
+# 7. Kontroller de indsamlede produkter
+
+# Tæl antallet af produkter
+length(power_data)
+
+# Tæl hvor mange produkttekster der indeholder DKK
+sum(grepl("DKK", power_data))
+
+# Se de første tre produkter
+head(power_data, 3)
+
+# 8. Udtræk tilbudspriser
+
+# Find tallet, som står umiddelbart før DKK
+price <- str_extract(
+  power_data,
+  "[0-9.]+(?=\\s*DKK)"
+)
+
+# Fjern tusindtalsseparatorer og omdan til numeriske værdier
+price <- as.numeric(gsub("\\.", "", price))
+
+# 9. Udtræk førpriser
+
+# Find tallet, som står efter "Førpris:"
+previous_price <- str_extract(
+  power_data,
+  "(?<=Førpris: )[0-9.]+"
+)
+
+# Fjern tusindtalsseparatorer og omdan til numeriske værdier
+previous_price <- as.numeric(gsub("\\.", "", previous_price))
+
+# 10. Udtræk produktnavne
+
+# Produktnavnet står normalt på første linje
+# Nogle produkter har en reklametekst på første linje
+# I disse tilfælde står produktnavnet på anden linje
+
+product_name <- sapply(power_data, function(x) {
+  
+  lines <- strsplit(x, "\n")[[1]]
+  
+  if (grepl("CASHBACK|BYT DIN GAMLE", lines[1])) {
+    return(lines[2])
+  } else {
+    return(lines[1])
+  }
+  
+}, USE.NAMES = FALSE)
+
+# 11. Opret datasættet
+
+# Saml produktnavne, tilbudspriser og førpriser i en data frame
+power_df <- data.frame(
+  product = product_name,
+  price = price,
+  previous_price = previous_price
+)
+
+# 12. Kontroller datakvaliteten
+
+# Kontroller antallet af produkter
+nrow(power_df)
+
+# Undersøg om der er manglende værdier i kolonnerne
+colSums(is.na(power_df))
+
+# Vis produkter med manglende førpris
+power_df[is.na(power_df$previous_price), ]
+
+# Undersøg om der er tomme produktnavne
+sum(!nzchar(trimws(power_df$product)))
+
+# Vis datasættet i RStudio
+View(power_df)
+
+# 13. Gem datasættet
+
+# Gem datasættet som en CSV-fil
+write.csv(
+  power_df,
+  "power.csv",
+  row.names = FALSE
+)
+
+# Kontroller at CSV-filen er blevet oprettet
+file.exists("power.csv")
+
+# 14. Luk browseren
+
+# Afslut browsersessionen, når indsamlingen er færdig
+b$close()
