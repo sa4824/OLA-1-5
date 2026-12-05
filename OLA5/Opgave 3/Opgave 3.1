@@ -1,0 +1,133 @@
+#OLA 5
+library(dplyr)
+library(ggplot2)
+
+#OPGAVE 3 CLM
+
+#OPGAVE 3.1
+# Illustration af fordelingen af svar på lånemuligheder
+
+# 1. Forretningsforståelse
+# Formålet er at undersøge fordelingen af virksomhedernes
+# vurdering af deres muligheder for at låne penge.
+
+# 2. Dataforståelse
+
+# Import af datasæt
+data <- read.csv2(file.choose(),
+                  skip = 1,
+                  fileEncoding = "UTF-8",
+                  check.names = FALSE)
+
+# Undersøg antal observationer og variable
+dim(data)
+
+# Undersøg strukturen af de første seks variable
+str(data[, 1:6])
+
+# Vis navnene på de første ti variable
+names(data)[1:10]
+
+# Undersøg fordelingen af svar, inklusive manglende værdier
+table(data[[1]], useNA = "ifany")
+
+# Undersøg antal identiske dubletter
+sum(duplicated(data))
+
+# 3. Dataklargøring
+
+# Udtræk variablen vedrørende lånemuligheder
+svar <- data[[1]]
+
+# Ensret kategorierne "Dårlig" og "Dårlige"
+svar[svar == "Dårlig"] <- "Dårlige"
+
+# Kontroller svarfordelingen efter dataklargøring
+table(svar)
+
+# Definer rækkefølgen af svarkategorier
+svar <- factor(svar,
+               levels = c("Meget dårlige",
+                          "Dårlige",
+                          "Neutrale",
+                          "Gode",
+                          "Meget gode",
+                          "Ved ikke"))
+
+# Kontroller den endelige svarfordeling
+table(svar, useNA = "ifany")
+
+# Kontroller antal observationer
+length(svar)
+
+# Kontroller antal manglende værdier
+sum(is.na(svar))
+
+# 4. Eksplorativ dataanalyse
+
+# Beregn antal svar i hver kategori
+antal <- table(svar)
+antal
+
+# Beregn den procentvise fordeling
+procent <- prop.table(antal) * 100
+round(procent, 2)
+
+# Saml antal og procent i en tabel
+svarfordeling <- data.frame(
+  Antal = antal,
+  Procent = round(procent, 2)
+)
+
+svarfordeling
+
+# 5. Visualisering
+
+# Tilpas figurens margener
+par(mar = c(10, 4, 4, 2))
+
+# Lav et søjlediagram over den procentvise svarfordeling
+soejler <- barplot(procent,
+                   main = "71,1 % af virksomhederne vurderer deres lånemuligheder positivt",
+                   ylab = "Andel i procent",
+                   col = "steelblue",
+                   ylim = c(0, 50),
+                   las = 2,
+                   cex.names = 0.8)
+
+# Tilføj procenttal over søjlerne
+text(x = soejler,
+     y = procent,
+     labels = paste0(formatC(procent, digits = 1,
+                             format = "f",
+                             decimal.mark = ","), " %"),
+     pos = 3,
+     cex = 0.9)
+
+# Tilføj kildeangivelse og antal observationer
+mtext("Kilde: regnskaber_industri_transport_byg_5_25000_ansatte_anonym",
+      side = 1,
+      line = 8,
+      adj = 0,
+      cex = 0.65)
+
+mtext("Egne beregninger. N = 4.484",
+      side = 1,
+      line = 9,
+      adj = 0,
+      cex = 0.65)
+
+
+# 6. Evaluering
+
+# Kontroller det samlede antal svar
+sum(antal)
+
+# Kontroller at procentfordelingen summerer til 100
+sum(procent)
+
+# Beregn andelen af positive svar
+sum(procent[c("Gode", "Meget gode")])
+
+# Beregn andelen af negative svar
+sum(procent[c("Dårlige", "Meget dårlige")])
