@@ -1,0 +1,223 @@
+#OLA 5 OPGAVE 1
+#Kundetælling med ultralydssensor
+
+library(tidyverse)
+
+#1. FORRETNINGSFORSTÅELSE
+
+#Formålet er at udvikle en algoritme, der automatisk
+# æller personpassager ud fra afstandsmålinger.
+
+#2. DATAFORSTÅELSE
+
+#Hent data
+setwd("~/Desktop/test")
+
+# Import af de tre forsøg
+test1 <- read_csv("Test_1_g_frem_og_tilbage.csv", col_types = cols(time = col_character()))
+test2 <- read_csv("Test_2_g_hurtigt_frem_og_tilbage.csv", col_types = cols(time = col_character()))
+test3 <- read_csv("test_3_g_side_om_side_kryds.csv", col_types = cols(time = col_character()))
+
+#Saml de tre forsøg
+data <- bind_rows(
+  "1. Frem og tilbage" = test1,
+  "2. Hurtigt frem og tilbage" = test2,
+  "3. Side om side" = test3,
+  .id = "forsoeg"
+)
+
+#Undersøg datasættet
+View(data)
+dim(data)
+str(data)
+summary(data$distance_cm)
+colSums(is.na(data))
+
+#Antal målinger pr. forsøg
+table(data$forsoeg)
+
+#3. DATAKLARGØRING
+
+#Saml dato og klokkeslæt
+data <- data |>
+  mutate(tid = ymd_hms(paste(date, time),
+                       tz = "Europe/Copenhagen")) |>
+  group_by(forsoeg) |>
+  arrange(tid, .by_group = TRUE) |>
+  mutate(sek = as.numeric(tid - min(tid, na.rm = TRUE),
+                          units = "secs")) |>
+  ungroup()
+
+#Kontroller tidsberegningen
+head(data$sek, 10)
+sum(is.na(data$tid))
+
+#Identificer mulige fejlmålinger
+fejl <- data |> filter(distance_cm > 250)
+View(fejl)
+
+#4. EKSPLORATIV DATAANALYSE
+
+#Visualiser afstandsmålingerne
+ggplot(data, aes(x = sek, y = distance_cm)) +
+  geom_line(colour = "grey40") +
+  geom_point(size = 1) +
+  geom_point(data = fejl, colour = "orange", size = 2) +
+  geom_hline(yintercept = 180, colour = "grey60",
+             linetype = "dashed") +
+  geom_hline(yintercept = 100, colour = "red",
+             linetype = "dashed") +
+  facet_wrap(~forsoeg, ncol = 1) +
+  labs(title = "Afstandsmålinger i tre forsøg",
+       subtitle = "Rød: threshold. Orange: mulige fejlmålinger",
+       x = "Tid (sekunder)",
+       y = "Afstand (cm)") +
+  theme_minimal()
+
+#5. MODELLERING - KUNDETÆLLINGSALGORITME
+
+#Funktion til identifikation af personpassager
+tael_personer <- function(d, graense = 100, min_pause = 1) {
+  
+  #Identificer målinger under afstandsgrænsen
+  d <- d |>
+    arrange(sek) |>
+    mutate(
+      under = !is.na(distance_cm) & distance_cm < graense,
+      passage = cumsum(under != lag(under, default = FALSE))
+    )
+  
+  #Find start og slut for hver passage
+  passager <- d |>
+    filter(under) |>
+    group_by(passage) |>
+    summarise(start = min(sek),
+              slut = max(sek),
+              .groups = "drop") |>
+    arrange(start) |>
+    mutate(
+      pause = start - lag(slut),
+      
+      #Kort pause betragtes som samme passage
+      ny_person = is.na(pause) | pause >= min_pause
+    )
+  
+  #Antal før og efter støjkorrektion
+  tibble(
+    uden_korrektion = nrow(passager),
+    med_korrektion = sum(passager$ny_person)
+  )
+}
+
+#Test algoritmen på alle tre forsøg
+resultater <- data |>
+  group_by(forsoeg) |>
+  group_modify(~tael_personer(.x)) |>
+  ungroup() |>
+  mutate(faktisk = 10,
+         fejl_uden = abs(uden_korrektion - faktisk),
+         fejl_med = abs(med_korrektion - faktisk))
+
+resultater
+
+#6. PARAMETEROPTIMERING - GRID SEARCH
+
+#Test 25 kombinationer af threshold og minimumspause
+grid <- expand_grid(
+  graense = c(80, 90, 100, 120, 150),
+  min_pause = c(0.5, 1, 1.5, 2, 3)
+)
+
+#Beregn samlet tællefejl for hver kombination
+oversigt <- grid |>
+  rowwise() |>
+  mutate(
+    fejl_i_alt = sum(abs(
+      c(
+        tael_personer(filter(data, forsoeg == "1. Frem og tilbage"),
+                      graense, min_pause)$med_korrektion,
+        
+        tael_personer(filter(data, forsoeg == "2. Hurtigt frem og tilbage"),
+                      graense, min_pause)$med_korrektion,
+        
+        tael_personer(filter(data, forsoeg == "3. Side om side"),
+                      graense, min_pause)$med_korrektion
+      ) - 10
+    ))
+  ) |>
+  ungroup() |>
+  arrange(fejl_i_alt)
+
+#Vis alle parameterkombinationer
+print(oversigt, n = 25)
+
+#Vis de bedste kombinationer
+bedste <- oversigt |>
+  filter(fejl_i_alt == min(fejl_i_alt))
+
+bedste
+
+#7. EVALUERING
+
+#Valgte parametre
+threshold <- 80
+min_pause <- 1
+
+#Kontroller valget mod Grid Search
+oversigt |>
+  filter(graense == threshold,
+         min_pause == 1)
+
+#Beregn resultater med de valgte parametre
+endeligt_resultat <- data |>
+  group_by(forsoeg) |>
+  group_modify(~tael_personer(.x, threshold, min_pause)) |>
+  ungroup() |>
+  mutate(
+    faktisk = 10,
+    absolut_fejl = abs(med_korrektion - faktisk)
+  )
+
+endeligt_resultat
+
+#Samlet absolut tællefejl
+sum(endeligt_resultat$absolut_fejl)
+
+#Gennemsnitlig absolut tællefejl (MAE)
+mean(endeligt_resultat$absolut_fejl)
+
+#8. ENDELIG VISUALISERING
+
+plot_data <- endeligt_resultat |>
+  select(forsoeg, faktisk, med_korrektion) |>
+  pivot_longer(
+    cols = c(faktisk, med_korrektion),
+    names_to = "type",
+    values_to = "antal"
+  )
+
+p <- ggplot(plot_data,
+            aes(x = forsoeg, y = antal, fill = type)) +
+  geom_col(position = "dodge") +
+  geom_text(aes(label = antal),
+            position = position_dodge(width = 0.9),
+            vjust = -0.5) +
+  scale_fill_manual(
+    values = c("grey60", "steelblue"),
+    labels = c("Faktisk", "Algoritmen")
+  ) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Evaluering af kundetællingsalgoritmen",
+       subtitle = paste("Threshold:", threshold,
+                        "cm | Minimumspause:", min_pause, "sek."),
+       x = "Forsøg",
+       y = "Antal passager",
+       fill = NULL,
+       caption = "Kilde: egne målinger med HC-SR04") +
+  theme_minimal()
+
+print(p)
+
+#Gem figuren
+ggsave("plot_kundetaelling.png", p,
+       width = 10, height = 5, dpi = 300)
