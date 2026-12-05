@@ -1,0 +1,536 @@
+# OPGAVE 4.1 – ILLUSTRATION AF FORBRUGERTILLID
+
+# DEL 1 – HENT DATA FRA DANMARKS STATISTIK
+
+# 1. INDLÆS PAKKER
+
+# dkstat bruges til at hente data direkte fra Danmarks Statistik.
+# tidyverse bruges til databehandling.
+# ggplot2 bruges til at lave grafer.
+
+library(dkstat)
+library(tidyverse)
+library(ggplot2)
+
+
+# 2. HENT METADATA
+# Før vi henter selve dataene, undersøger vi metadata
+# for tabellen FORV1.
+#
+# Metadata viser blandt andet, hvilke variable og værdier
+# der findes i tabellen.
+
+Ftillid_meta <- dst_meta(
+  table = "FORV1",
+  lang = "da"
+)
+
+Ftillid_meta$variables
+
+
+# 3. LAV QUERY
+
+# Vi laver en query, der bestemmer hvilke data,
+# vi vil hente fra FORV1.
+#
+# "*" betyder, at alle værdier hentes.
+#
+# Vi henter derfor:
+# - alle indikatorer
+# - alle tilgængelige tidsperioder
+#
+# Fordelen er, at datasættet også kan indeholde nye
+# observationer, når Danmarks Statistik opdaterer tabellen.
+
+Ftillid_query <- list(
+  INDIKATOR = "*",
+  TID = "*"
+)
+
+
+# 4. HENT DATA
+
+# Nu henter vi data direkte fra Danmarks Statistik.
+
+Ftillid <- dst_get_data(
+  table = "FORV1",
+  query = Ftillid_query,
+  lang = "da"
+)
+
+# DEL 2 – UNDERSØG OG KLARGØR DATA
+
+# 5. UNDERSØG DATASÆTTET
+
+# Før vi begynder analysen, undersøger vi datasættets
+# struktur og indhold.
+
+summary(Ftillid)
+
+str(Ftillid)
+
+names(Ftillid)
+
+
+# Se hvilke indikatorer der findes i FORV1.
+
+unique(Ftillid$INDIKATOR)
+
+
+# 6. OMDØB KOLONNER
+
+# Vi giver kolonnerne kortere og mere overskuelige navne,
+# så de bliver lettere at arbejde med.
+
+Ftillid <- Ftillid %>%
+  rename(
+    indikator = INDIKATOR,
+    maaned = TID,
+    vaerdi = value
+  )
+
+
+# Kontroller indikatorerne efter omdøbningen.
+
+unique(Ftillid$indikator)
+
+# 7. GØR VÆRDI NUMERISK
+
+# Vi sikrer, at vaerdi er numerisk.
+# Det er nødvendigt, fordi vi senere skal beregne
+# gennemsnit, maksimum og minimum.
+
+Ftillid <- Ftillid %>%
+  mutate(
+    vaerdi = as.numeric(vaerdi)
+  )
+
+# 8. KONTROLLER NA-VÆRDIER
+
+# Vi undersøger, om der findes manglende observationer.
+
+sum(is.na(Ftillid$vaerdi))
+
+
+# Se præcis hvilke observationer der indeholder NA.
+
+Ftillid[
+  which(is.na(Ftillid$vaerdi)),
+]
+
+# DEL 3 – VÆLG FORBRUGERTILLIDSINDIKATOREN
+
+# 9. VÆLG KUN DST'S FORBRUGERTILLIDSINDIKATOR
+
+# FORV1 indeholder flere forskellige spørgsmål og indikatorer.
+#
+# I opgave 4.1 skal vi kun undersøge den samlede
+# forbrugertillidsindikator.
+#
+# Derfor filtrerer vi de øvrige indikatorer fra.
+
+FTI <- Ftillid %>%
+  filter(
+    indikator == "F1 Forbrugertillidsindikatoren"
+  )
+
+
+# Kontroller at vi har fået observationer med.
+
+nrow(FTI)
+
+summary(FTI)
+
+# DEL 4 – KLARGØR TIDSVARIABLEN
+
+# 10. LAV ÅR OG MÅNED
+# FORV1 indeholder månedlige observationer.
+# Derfor opdeler vi tidsvariablen i:
+# - år
+# - måned
+# Det gør det muligt bagefter at samle månederne
+# i kvartaler.
+
+FTI <- FTI %>%
+  mutate(
+    
+    # De første fire tegn viser året.
+    aar = as.numeric(substr(maaned, 1, 4)),
+    
+    # Tegn 6-7 viser måneden.
+    mdr = as.numeric(substr(maaned, 6, 7))
+  )
+
+# 11. BEHOLD DATA FRA JANUAR 1996 TIL I DAG
+# Opgaven kræver data fra januar 1996 til i dag.
+# Derfor fjerner vi eventuelle observationer før 1996.
+
+FTI <- FTI %>%
+  filter(
+    aar >= 1996
+  )
+
+# 12. KONTROLLER DE SENESTE DATA
+# Vi undersøger 2026 særskilt for at kontrollere,
+# hvilke af de seneste måneder der er tilgængelige.
+
+FTI %>%
+  filter(
+    aar == 2026
+  )
+
+# DEL 5 – OMREGN MÅNEDSDATA TIL KVARTALER
+# 13. INDDEL MÅNEDERNE I KVARTALER
+# Vi omregner månederne til kvartaler:
+# Januar – marts       = Q1
+# April – juni         = Q2
+# Juli – september     = Q3
+# Oktober – december   = Q4
+
+FTI <- FTI %>%
+  mutate(
+    kvartal = ifelse(
+      mdr <= 3, 1,
+      ifelse(
+        mdr <= 6, 2,
+        ifelse(
+          mdr <= 9, 3, 4
+        )
+      )
+    )
+  )
+
+# 14. KONTROLLER ANTAL MÅNEDER PR. KVARTAL
+# Et helt kvartal skal bestå af tre måneder.
+#
+# Vi tæller derfor, hvor mange observationer der findes
+# i hvert år og kvartal.
+
+Kontrol <- FTI %>%
+  group_by(
+    aar,
+    kvartal
+  ) %>%
+  summarise(
+    antal = n(),
+    .groups = "drop"
+  )
+
+
+# Se kontrollen.
+
+Kontrol
+
+
+# Kontroller specifikt 2026.
+
+Kontrol %>%
+  filter(
+    aar == 2026
+  )
+
+# 15. BEREGN GENNEMSNIT FOR HVERT KVARTAL
+
+# Forbrugertilliden offentliggøres månedligt.
+#
+# For at omregne data til kvartaler beregner vi
+# gennemsnittet af de månedlige observationer
+# i hvert kvartal.
+
+FTI_kvartal <- FTI %>%
+  group_by(
+    aar,
+    kvartal
+  ) %>%
+  summarise(
+    tillid = mean(
+      vaerdi,
+      na.rm = TRUE
+    ),
+    antal = n(),
+    .groups = "drop"
+  )
+
+
+# Se de beregnede kvartalsgennemsnit.
+
+FTI_kvartal
+
+# 16. BEHOLD KUN HELE KVARTALER
+# Vi vil kun sammenligne færdige kvartaler.
+# Derfor beholder vi kun kvartaler med alle tre
+# månedlige observationer.
+
+FTI_kvartal <- FTI_kvartal %>%
+  filter(
+    antal == 3
+  )
+
+# DEL 6 – FIND MEST OG MINDST OPTIMISTISKE KVARTAL
+# 17. FIND DET MEST OPTIMISTISKE KVARTAL
+
+# Den højeste værdi for forbrugertillidsindikatoren
+# viser det kvartal, hvor danskerne var mest optimistiske.
+
+max(FTI_kvartal$tillid)
+
+
+# Find hele rækken med den højeste værdi.
+
+mest <- FTI_kvartal[
+  which(
+    FTI_kvartal$tillid ==
+      max(FTI_kvartal$tillid)
+  ),
+]
+
+
+# Se resultatet.
+
+mest
+
+# 18. FIND DET MINDST OPTIMISTISKE KVARTAL
+
+# Den laveste værdi viser det kvartal,
+# hvor danskerne var mindst optimistiske.
+
+min(FTI_kvartal$tillid)
+
+
+# Find hele rækken med den laveste værdi.
+
+mindst <- FTI_kvartal[
+  which(
+    FTI_kvartal$tillid ==
+      min(FTI_kvartal$tillid)
+  ),
+]
+
+
+# Se resultatet.
+
+mindst
+
+# 19. LAV TIDSVARIABEL TIL GRAFERNE
+
+# For at placere kvartalerne korrekt på x-aksen
+# laver vi én samlet tidsvariabel.
+#
+# Eksempel:
+#
+# Q1 = år + 0,00
+# Q2 = år + 0,25
+# Q3 = år + 0,50
+# Q4 = år + 0,75
+
+FTI_kvartal <- FTI_kvartal %>%
+  mutate(
+    tid = aar + (kvartal - 1) / 4
+  )
+
+
+# Da "mest" og "mindst" blev lavet før tid-variablen,
+# henter vi nu de to observationer igen, så tid også
+# kommer med og kan bruges direkte i graferne.
+
+mest <- FTI_kvartal[
+  which(
+    FTI_kvartal$tillid ==
+      max(FTI_kvartal$tillid)
+  ),
+]
+
+
+mindst <- FTI_kvartal[
+  which(
+    FTI_kvartal$tillid ==
+      min(FTI_kvartal$tillid)
+  ),
+]
+
+# DEL 7 – GRAFISK ILLUSTRATION AF FORBRUGERTILLIDEN
+
+
+# GRAF 1 – TYDELIG VISUALISERING MED BLÅ LINJE
+
+
+ggplot(
+  FTI_kvartal,
+  aes(
+    x = tid,
+    y = tillid
+  )
+) +
+  
+  # Blå linje viser udviklingen i forbrugertilliden.
+  geom_line(
+    color = "steelblue4",
+    linewidth = 1.4
+  ) +
+  
+  # Nul-linje.
+  geom_hline(
+    yintercept = 0,
+    color = "grey30",
+    linewidth = 0.5
+  ) +
+  
+  # Punkt ved det mest optimistiske kvartal.
+  geom_point(
+    data = mest,
+    aes(
+      x = tid,
+      y = tillid
+    ),
+    color = "black",
+    size = 4
+  ) +
+  
+  # Punkt ved det mindst optimistiske kvartal.
+  geom_point(
+    data = mindst,
+    aes(
+      x = tid,
+      y = tillid
+    ),
+    color = "black",
+    size = 4
+  ) +
+  
+  # Tekst ved det mest optimistiske kvartal.
+  annotate(
+    "text",
+    x = mest$tid,
+    y = mest$tillid + 1.5,
+    label = paste(
+      "Mest optimistisk:",
+      mest$aar,
+      "Q", mest$kvartal,
+      "\nNettotal:",
+      round(mest$tillid, 1)
+    ),
+    color = "darkgreen",
+    fontface = "bold",
+    size = 3.5,
+    vjust = 0
+  ) +
+  
+  # Tekst ved det mindst optimistiske kvartal.
+  annotate(
+    "text",
+    x = mindst$tid,
+    y = mindst$tillid - 1,
+    label = paste(
+      "Mindst optimistisk:",
+      mindst$aar,
+      "Q", mindst$kvartal,
+      "\nNettotal:",
+      round(mindst$tillid, 1)
+    ),
+    color = "red",
+    fontface = "bold",
+    size = 3.5,
+    vjust = 1
+  ) +
+  
+  # X-akse.
+  scale_x_continuous(
+    breaks = seq(
+      1996,
+      2026,
+      2
+    ),
+    limits = c(
+      1996,
+      2026.6
+    ),
+    expand = c(
+      0,
+      0
+    )
+  ) +
+  
+  # Y-akse.
+  scale_y_continuous(
+    breaks = seq(
+      -35,
+      20,
+      5
+    ),
+    limits = c(
+      -38,
+      18
+    )
+  ) +
+  
+  # Overskrifter og kilde.
+  labs(
+    title = "Danskernes forbrugertillid nåede et historisk lavpunkt i 2022",
+    subtitle = "DST's forbrugertillidsindikator – kvartalsgennemsnit fra 1996 til 2026 Q3",
+    x = "Årstal",
+    y = "Nettotal",
+    caption = "Kilde: Danmarks Statistik, FORV1: Forbrugerforventninger (nettotal) efter indikator, Egne beregninger"
+  ) +
+  
+  # Design.
+  theme_classic() +
+  
+  theme(
+    plot.title = element_text(
+      size = 17,
+      face = "bold"
+    ),
+    
+    plot.subtitle = element_text(
+      size = 11,
+      margin = margin(
+        b = 20
+      )
+    ),
+    
+    axis.title.x = element_text(
+      size = 11,
+      face = "bold",
+      margin = margin(
+        t = 10
+      )
+    ),
+    
+    axis.title.y = element_text(
+      size = 11,
+      face = "bold"
+    ),
+    
+    axis.text.x = element_text(
+      size = 9
+    ),
+    
+    axis.text.y = element_text(
+      size = 9
+    ),
+    
+    panel.grid.major.y = element_line(
+      color = "grey80",
+      linewidth = 0.5
+    ),
+    
+    panel.grid.major.x = element_blank(),
+    
+    panel.grid.minor = element_blank(),
+    
+    plot.caption = element_text(
+      hjust = 0,
+      size = 9,
+      face = "italic",
+      margin = margin(
+        t = 20
+      )
+    ),
+    
+    plot.margin = margin(
+      t = 15,
+      r = 25,
+      b = 10,
+      l = 15
+    )
+  )
