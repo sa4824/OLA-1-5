@@ -4,11 +4,7 @@ library(dkstat)
 library(tidyverse)
 library(ggplot2)
 
-
-
-
 # DEL 1 – HENT OG KLARGØR DATA
-
 
 # 1. HENT METADATA
 
@@ -19,7 +15,6 @@ library(ggplot2)
 meta <- dst_meta("NKHC021")
 
 meta
-
 
 # 2. HENT DATA FRA DANMARKS STATISTIK
 
@@ -65,7 +60,6 @@ head(forbrug_raw)
 
 names(forbrug_raw)
 
-
 # 5. UNDERSØG NA-VÆRDIER
 
 # Se antal NA-værdier i hver kolonne.
@@ -86,8 +80,6 @@ sum(duplicated(forbrug_raw))
 # Vis eventuelle dubletter.
 forbrug_raw %>%
   filter(duplicated(forbrug_raw))
-
-
 
 # 7. RENS DATA
 
@@ -145,7 +137,6 @@ unique(forbrug$Sæson)
 # Kontroller år.
 unique(forbrug$aar)
 
-
 # 11. UNDERSØG TIDSVARIABLEN
 
 # Vi undersøger hvordan dkstat har indlæst Tid.
@@ -155,7 +146,6 @@ head(forbrug$Tid, 20)
 unique(forbrug$Tid)
 
 # 12. LAV ÅR, MÅNED OG KVARTAL
-
 
 # dkstat returnerer Tid som datoer, fx:
 #
@@ -190,10 +180,8 @@ forbrug <- forbrug %>%
     )
   )
 
-
 # Kontroller at vi har kvartal 1-4.
 unique(forbrug$kvartal)
-
 
 # Kontroller hvilke kvartaler der findes i 2026.
 forbrug %>%
@@ -202,7 +190,6 @@ forbrug %>%
   distinct()
 
 # DEL 3 – HVAD BRUGTE DANSKERNE FLEST PENGE PÅ?
-
 
 # 13. SAMLET FORBRUG I 2022
 
@@ -219,11 +206,9 @@ forbrug_2022 <- forbrug %>%
     aar == 2022
   )
 
-
 # Kontroller at hver gruppe har fire kvartaler.
 forbrug_2022 %>%
   count(Formål)
-
 
 # Beregn det samlede forbrug i 2022.
 # Her kan kvartalerne lægges sammen, fordi vi arbejder
@@ -239,14 +224,11 @@ forbrug_2022_sum <- forbrug_2022 %>%
     desc(samlet_forbrug)
   )
 
-
 # Se alle forbrugsgrupper fra størst til mindst.
 forbrug_2022_sum
 
-
 # Vis gruppen danskerne brugte flest penge på.
 head(forbrug_2022_sum, 1)
-
 
 # 14. FAKTISK FORBRUG I 2026
 
@@ -262,10 +244,8 @@ forbrug_2026 <- forbrug %>%
     Sæson == "N Ikke sæsonkorrigeret"
   )
 
-
 # Kontroller antal observationer.
 nrow(forbrug_2026)
-
 
 # Beregn samlet faktisk forbrug for de tilgængelige kvartaler.
 
@@ -279,9 +259,7 @@ forbrug_2026_sum <- forbrug_2026 %>%
     desc(samlet_forbrug)
   )
 
-
 forbrug_2026_sum
-
 
 # Vis gruppen med det største forbrug.
 head(forbrug_2026_sum, 1)
@@ -302,7 +280,6 @@ graf_data <- forbrug %>%
     kvartal == 1 | kvartal == 2
   )
 
-
 # 16. BEREGN SAMLET FORBRUG FOR Q1-Q2
 
 graf_data <- graf_data %>%
@@ -312,7 +289,6 @@ graf_data <- graf_data %>%
     .groups = "drop"
   )
 
-
 # Fjern CPA, CPB, CPC osv. fra navnene, så grafen
 # bliver lettere at læse.
 
@@ -321,7 +297,6 @@ graf_data <- graf_data %>%
     Formål_navn = substr(Formål, 5, 100),
     aar = as.factor(aar)
   )
-
 
 # 17. GRAF – 2022 SAMMENLIGNET MED 2026
 
@@ -410,7 +385,6 @@ ggplot(
     )
   )
 
-
 # DEL 5 – REAL UDVIKLING I FORBRUGET FRA 2020 TIL 2026
 
 # 18. VÆLG DATA TIL REAL UDVIKLING
@@ -428,7 +402,6 @@ forbrug_2020_2026 <- forbrug %>%
     Sæson == "Y Sæsonkorrigeret",
     aar == 2020 | aar == 2026
   )
-
 
 # 19. BEREGN GENNEMSNIT FOR 2020 OG 2026
 
@@ -467,11 +440,9 @@ vaekst_2020_2026 <- forbrug_aar %>%
   ) %>%
   ungroup()
 
-
 # Se udviklingen for alle grupper
 
 vaekst_2020_2026
-
 
 # Vis gruppen med den største reale stigning
 
@@ -483,7 +454,6 @@ vaekst_graf <- vaekst_2020_2026 %>%
   mutate(
     Formål_navn = substr(Formål, 5, 100)
   )
-
 
 ggplot(
   vaekst_graf,
@@ -617,8 +587,6 @@ model_data <- forbrug %>%
 # Se datasættet til regressionen.
 model_data
 
-
-
 #EKSTA ANALYSE IKKE EN DEL AF OPGAVEN
 # 23. FORUDSIG Q3 OG Q4 2026
 
@@ -639,10 +607,8 @@ prognose_2026 <- model_data %>%
       data = .x
     )
     
-    
     # Find det sidste observerede tidspunkt.
     sidste_tid <- max(.x$tid)
-    
     
     # Opret de næste to tidspunkter.
     nye_data <- data.frame(
@@ -652,13 +618,11 @@ prognose_2026 <- model_data %>%
       )
     )
     
-    
     # Brug modellen til at forudsige værdierne.
     forudsigelse <- predict(
       model,
       newdata = nye_data
     )
-    
     
     # Gem de estimerede værdier som Q3 og Q4 2026.
     data.frame(
@@ -667,14 +631,12 @@ prognose_2026 <- model_data %>%
       Værdi = round(forudsigelse, 0)
     )
   })
-
-
+  
 # Se prognoserne.
 prognose_2026
 
 # Kontroller antal observationer.
 nrow(prognose_2026)
-
 
 # 24. SE Q3 OG Q4 HVER FOR SIG
 
@@ -712,10 +674,7 @@ faktisk_2026 <- forbrug %>%
     Værdi
   )
 
-
 faktisk_2026
-
-
 
 # 26. LAV ET SAMLET ESTIMAT FOR HELE 2026
 
@@ -735,7 +694,6 @@ hele_2026 <- bind_rows(
     kvartal
   )
 
-
 hele_2026
 
 # 27. BEREGN GENNEMSNIT FOR HELE 2026
@@ -750,7 +708,6 @@ gennemsnit_2026 <- hele_2026 %>%
 gennemsnit_2026
 
 #EKSTRA ANALYSE IKKE EN DEL AF OPGAVEN
-
 
 # DEL 8 – SAMMENLIGN 2025 MED ESTIMERET 2026
 
@@ -767,7 +724,6 @@ gennemsnit_2025 <- forbrug %>%
     gennemsnit_2025 = mean(Værdi, na.rm = TRUE),
     .groups = "drop"
   )
-
 
 gennemsnit_2025
 
@@ -789,9 +745,7 @@ sammenligning_2025_2026 <- gennemsnit_2025 %>%
     desc(vaekst_pct)
   )
 
-
 sammenligning_2025_2026
-
 
 # 33. GRAF – 2025 SAMMENLIGNET MED ESTIMERET 2026
 
@@ -800,7 +754,6 @@ graf_2025_2026 <- sammenligning_2025_2026 %>%
   mutate(
     Formål_navn = substr(Formål, 5, 100)
   )
-
 
 ggplot(
   graf_2025_2026,
