@@ -1,0 +1,16 @@
+library(httr)
+
+getToken <- function() {
+  res <- POST(
+    "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token",
+    body = list(
+      grant_type = "client_credentials",
+      client_id = Sys.getenv("OPENSKY_CLIENT_ID"),
+      client_secret = Sys.getenv("OPENSKY_CLIENT_SECRET")
+    ),
+    encode = "form"
+  )
+  
+  stop_for_status(res)
+  content(res)$access_token
+}
