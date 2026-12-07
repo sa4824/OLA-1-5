@@ -7,7 +7,6 @@ library(ggplot2)
 #OPGAVE 3.2 Cumulative Link Model (CLM)
 
 # 1. Forretningsforståelse
-
 # Formålet er at undersøge sammenhængen mellem
 # virksomhedskarakteristika og vurderingen af lånemuligheder.
 
@@ -20,7 +19,6 @@ library(ggplot2)
 # Regnskabstal fra 2020 anvendes på grund af høj datadækning.
 
 # 2. Dataforståelse 
-
 # Udvælg relevante variable
 clm_data <- data.frame(
   Laanemuligheder = svar,
@@ -47,7 +45,6 @@ sum(abs(difference) > 1, na.rm = TRUE)
 sum(is.na(difference))
 
 # 3. Dataklargøring 
-
 # Fjern svar med "Ved ikke"
 clm_data <- subset(clm_data,
                    Laanemuligheder != "Ved ikke")
@@ -75,27 +72,17 @@ stopifnot(all(clm_data$Balance > 0))
 clm_data$Log_balance <- log(clm_data$Balance)
 
 # 4. Eksplorativ dataanalyse 
-
 # Funktion til histogrammer med procentangivelser
 hist_procent <- function(x, titel, x_akse) {
-  
-  h <- hist(x, breaks = 8, plot = FALSE)
-  procent <- h$counts / sum(h$counts) * 100
-  
-  plot(h,
-       freq = TRUE,
-       main = titel,
-       xlab = x_akse,
-       ylab = "Antal virksomheder",
-       col = "steelblue",
-       ylim = c(0, max(h$counts) * 1.2),
-       cex.main = 0.85)
-  
-  text(h$mids, h$counts,
-       labels = ifelse(round(procent, 1) > 0,
-                       paste0(round(procent, 1), "%"), ""),
-       pos = 3,
-       cex = 0.5)
+  hist(
+    x,
+    breaks = 8,
+    main = titel,
+    xlab = x_akse,
+    ylab = "Antal virksomheder",
+    col = "steelblue",
+    cex.main = 0.85
+  )
 }
 
 # Vis seks figurer samlet
@@ -145,12 +132,6 @@ soejler <- barplot(
   cex.main = 0.85
 )
 
-text(soejler, antal,
-     labels = paste0(antal, "\n(",
-                     round(procent, 1), "%)"),
-     pos = 3,
-     cex = 0.7)
-
 # Figur 6
 hist_procent(clm_data$Log_balance,
              "Logaritmetransformeret balancesum",
@@ -172,8 +153,7 @@ par(mfrow = c(1, 1),
     mar = c(5, 4, 4, 2),
     oma = c(0, 0, 0, 0))
 
-# 4.2 Korrelationsanalyse 
-
+#4.2 Korrelationsanalyse 
 # Udvælg de forklarende variable
 kor_data <- clm_data[, c("Antal_ansatte",
                          "Afkastningsgrad",
@@ -184,8 +164,7 @@ kor_data <- clm_data[, c("Antal_ansatte",
 # Beregn korrelationsmatrix
 round(cor(kor_data), 2)
 
-# 5. Modellering 
-
+#5. Modellering 
 library(ordinal)
 
 # Standardiser de forklarende variable
@@ -210,8 +189,7 @@ model <- clm(
 # Vis modellens resultater
 summary(model)
 
-# 6. Evaluering 
-
+#6. Evaluering 
 # Beregn odds ratio
 round(exp(model$beta), 3)
 
@@ -240,3 +218,129 @@ nominal_test(model_reduceret)
 
 # Beregn odds ratio for den reducerede model
 round(exp(model_reduceret$beta), 3)
+
+#6.1 Rå balance mod log-balance
+model_raa <- clm(
+  Laanemuligheder ~ Antal_ansatte + scale(Balance),
+  data = clm_data_std
+)
+
+AIC(model_reduceret, model_raa)
+
+#6.2 Yderligere forklarende variable
+# Virksomhedens alder i 2020
+data$Alder <- 2020 - as.numeric(
+  format(as.Date(data[["Etableringsdato"]],
+                 format = "%d-%m-%Y"), "%Y")
+)
+
+# Ændring i afkastningsgrad
+data$Aendring_afkast <-
+  data[["Afkastningsgrad 2020 (%)"]] -
+  data[["Afkastningsgrad 2019 (%)"]]
+
+# Gruppér brancher efter de første to cifre
+data$Branche <- substr(
+  sprintf("%06d", as.integer(data[["Branchekode primær"]])),
+  1, 2
+)
+
+# Tilføj nye variable til datasættet
+clm_data_udvidet <- data.frame(
+  Laanemuligheder = svar,
+  Antal_ansatte = data[["Antal ansatte Cvr-nr."]],
+  Afkastningsgrad = data[["Afkastningsgrad 2020 (%)"]],
+  Soliditetsgrad = data[["Soliditetsgrad 2020 (%)"]],
+  Likviditetsgrad = data[["Likviditetsgrad 2020 (%)"]],
+  Balance = data[["Balance 2020 (1.000 kr)"]],
+  Alder = data$Alder,
+  Branche = data$Branche,
+  Aendring_afkast = data$Aendring_afkast
+)
+
+# Dataklargøring
+clm_data_udvidet <- clm_data_udvidet |>
+  filter(Laanemuligheder != "Ved ikke",
+         Balance > 0, Alder >= 0) |>
+  na.omit()
+
+clm_data_udvidet$Laanemuligheder <- ordered(
+  clm_data_udvidet$Laanemuligheder,
+  levels = levels(clm_data$Laanemuligheder)
+)
+
+clm_data_udvidet$Log_balance <-
+  log(clm_data_udvidet$Balance)
+
+# Saml små brancher under "Øvrige"
+antal_brancher <- table(clm_data_udvidet$Branche)
+
+smaa <- names(antal_brancher[antal_brancher < 30])
+
+clm_data_udvidet$Branche[
+  clm_data_udvidet$Branche %in% smaa
+] <- "Øvrige"
+
+clm_data_udvidet$Branche <-
+  factor(clm_data_udvidet$Branche)
+
+#6.3 Korrelation og standardisering
+variable <- c(names(kor_data), "Alder", "Aendring_afkast")
+
+round(cor(clm_data_udvidet[variable]), 2)
+
+clm_data_udvidet[variable] <-
+  scale(clm_data_udvidet[variable])
+
+#6.4 Udvidet CLM
+
+model_udvidet <- clm(
+  Laanemuligheder ~ Antal_ansatte +
+    Afkastningsgrad + Soliditetsgrad +
+    Likviditetsgrad + Log_balance +
+    Alder + Branche + Aendring_afkast,
+  data = clm_data_udvidet
+)
+
+drop1(model_udvidet, test = "Chi")
+
+# Sammenlign på samme observationsgrundlag
+model_sammenligning <- update(
+  model, data = clm_data_udvidet
+)
+
+AIC(model_sammenligning, model_udvidet)
+anova(model_sammenligning, model_udvidet)
+
+#6.5 Alternativ CLM
+
+model_nominal <- clm(
+  Laanemuligheder ~ 1,
+  nominal = ~ Antal_ansatte + Log_balance,
+  data = clm_data_std
+)
+
+AIC(model_reduceret, model_nominal)
+convergence(model_nominal)
+
+#6.6 Balancescenarier
+
+balance_mio <- c(5, 10, 25, 50)
+
+ny_data <- data.frame(
+  Antal_ansatte = 0,
+  Log_balance =
+    (log(balance_mio * 1000) -
+       mean(clm_data$Log_balance)) /
+    sd(clm_data$Log_balance)
+)
+
+# Illustration med den reducerede model
+pred <- predict(model_reduceret,
+                newdata = ny_data,
+                type = "prob")
+
+resultat <- round(pred$fit * 100, 1)
+rownames(resultat) <- balance_mio
+
+resultat
