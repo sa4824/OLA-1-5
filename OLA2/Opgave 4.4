@@ -1,0 +1,575 @@
+# OPGAVE 4.4 – SIMPLE LINEÆRE REGRESSIONER
+# 15 forbrugsgrupper og 30 regressioner
+# Fra 2000 til seneste fælles kvartal
+
+# 1. INDLÆS PAKKER
+
+library(dkstat)
+library(tidyverse)
+library(ggplot2)
+library(gt)
+
+# 2. HENT FORBRUGSDATA
+
+meta_forbrug <- dst_meta(table = "NKHC021", lang = "da")
+
+forbrug <- dst_get_data(
+  table = "NKHC021",
+  query = list(
+    FORMAAAL = "*",
+    PRISENHED = "2020-priser, kædede værdier",
+    SÆSON = "Sæsonkorrigeret",
+    Tid = "*"
+  ),
+  lang = "da"
+)
+
+names(forbrug) <- c(
+  "Formål", "Prisenhed", "Sæson", "Tid", "Værdi"
+)
+
+# Rens data og beregn år og kvartal
+# 1999 bruges til beregning af realvækst
+
+forbrug <- forbrug %>%
+  filter(Formål != "CPT I alt", !is.na(Værdi)) %>%
+  distinct() %>%
+  mutate(
+    aar = as.numeric(substr(Tid, 1, 4)),
+    maaned = as.numeric(substr(Tid, 6, 7)),
+    kvartal = ceiling(maaned / 3)
+  ) %>%
+  filter(aar >= 1999) %>%
+  arrange(Formål, aar, kvartal)
+
+# Kontroller forbrugsdata
+
+unique(forbrug$Formål)
+length(unique(forbrug$Formål))
+sum(is.na(forbrug$Værdi))
+tail(forbrug)
+
+stopifnot(
+  !anyDuplicated(forbrug[c("Formål", "aar", "kvartal")])
+)
+
+# 3. HENT FORBRUGERTILLID
+
+meta_tillid <- dst_meta(table = "FORV1", lang = "da")
+
+tillid <- dst_get_data(
+  table = "FORV1",
+  query = list(INDIKATOR = "*", Tid = "*"),
+  lang = "da"
+)
+
+names(tillid) <- c("Indikator", "Tid", "Værdi")
+
+tillid <- tillid %>%
+  distinct() %>%
+  mutate(
+    aar = as.numeric(substr(Tid, 1, 4)),
+    maaned = as.numeric(substr(Tid, 6, 7)),
+    kvartal = ceiling(maaned / 3)
+  ) %>%
+  filter(aar >= 2000)
+
+# Beregn gennemsnit for komplette kvartaler
+
+tillid_kvartal <- tillid %>%
+  group_by(aar, kvartal, Indikator) %>%
+  summarise(
+    antal = n_distinct(maaned[!is.na(Værdi)]),
+    gennemsnit = mean(Værdi, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  filter(antal == 3)
+
+# 4. BEREGN DST OG DI
+
+DST <- tillid_kvartal %>%
+  filter(Indikator == "F1 Forbrugertillidsindikatoren") %>%
+  select(aar, kvartal, DST_FTI = gennemsnit)
+
+DI <- tillid_kvartal %>%
+  filter(
+    Indikator %in% c(
+      "F2 Familiens økonomiske situation i dag, sammenlignet med for et år siden",
+      "F4 Danmarks økonomiske situation i dag, sammenlignet med for et år siden",
+      "F9 Anskaffelse af større forbrugsgoder, fordelagtigt for øjeblikket",
+      "F10 Anskaffelse af større forbrugsgoder, inden for de næste 12 mdr."
+    )
+  ) %>%
+  group_by(aar, kvartal) %>%
+  summarise(
+    antal = n_distinct(Indikator),
+    DI_FTI = mean(gennemsnit),
+    .groups = "drop"
+  ) %>%
+  filter(antal == 4) %>%
+  select(-antal)
+
+tail(DST)
+tail(DI)
+
+# 5. SAML DATA
+
+forbrug_bred <- forbrug %>%
+  group_by(Formål) %>%
+  arrange(aar, kvartal, .by_group = TRUE) %>%
+  mutate(
+    realvaekst = (Værdi / lag(Værdi, 4) - 1) * 100
+  ) %>%
+  ungroup() %>%
+  filter(aar >= 2000) %>%
+  select(aar, kvartal, Formål, realvaekst) %>%
+  pivot_wider(
+    names_from = Formål,
+    values_from = realvaekst
+  )
+# Behold kun kvartaler med forbrug, DST og DI
+
+reg_data <- forbrug_bred %>%
+  inner_join(DST, by = c("aar", "kvartal")) %>%
+  inner_join(DI, by = c("aar", "kvartal")) %>%
+  arrange(aar, kvartal)
+
+head(reg_data)
+tail(reg_data)
+nrow(reg_data)
+sum(is.na(reg_data))
+
+stopifnot(
+  !anyDuplicated(reg_data[c("aar", "kvartal")])
+)
+
+# Funktion til angivelse af analyseperioden
+
+periode <- function(data) {
+  data <- arrange(data, aar, kvartal)
+  paste0(
+    first(data$aar), " Q", first(data$kvartal),
+    " – ",
+    last(data$aar), " Q", last(data$kvartal)
+  )
+}
+
+periode(reg_data)
+
+# 6. SIMPLE LINEÆRE REGRESSIONER
+
+# Y = Årlig realvækst for hver forbrugsgruppe
+# X = DST eller DI
+
+grupper <- setdiff(
+  names(reg_data),
+  c("aar", "kvartal", "DST_FTI", "DI_FTI")
+)
+
+DST_modeller <- list()
+DI_modeller <- list()
+DST_summary <- list()
+DI_summary <- list()
+
+# Beregn regressioner for alle forbrugsgrupper
+
+for (gruppe in grupper) {
+  
+  DST_modeller[[gruppe]] <- lm(
+    as.formula(paste0("`", gruppe, "` ~ DST_FTI")),
+    data = reg_data
+  )
+  
+  DI_modeller[[gruppe]] <- lm(
+    as.formula(paste0("`", gruppe, "` ~ DI_FTI")),
+    data = reg_data
+  )
+  
+  DST_summary[[gruppe]] <- summary(DST_modeller[[gruppe]])
+  DI_summary[[gruppe]] <- summary(DI_modeller[[gruppe]])
+}
+
+# Kontroller antal regressioner og observationer
+
+length(DST_summary)
+length(DI_summary)
+sapply(DST_modeller, nobs)
+sapply(DI_modeller, nobs)
+
+DST_summary
+DI_summary
+
+# 7. SAMMENLIGN R² OG P-VÆRDIER
+
+sammenligning <- data.frame(
+  Formål = sub("^CP[A-O] ", "", grupper),
+  R2_DST = sapply(DST_summary, function(x) x$r.squared * 100),
+  R2_DI = sapply(DI_summary, function(x) x$r.squared * 100),
+  p_DST = sapply(DST_summary, function(x) x$coefficients[2, 4]),
+  p_DI = sapply(DI_summary, function(x) x$coefficients[2, 4])
+) %>%
+  mutate(
+    Signifikant_DST = ifelse(p_DST < 0.05, "Ja", "Nej"),
+    Signifikant_DI = ifelse(p_DI < 0.05, "Ja", "Nej")
+  )
+
+sammenligning
+
+# Sorter efter forklaringsgrad
+
+sammenligning %>% arrange(desc(R2_DST))
+sammenligning %>% arrange(desc(R2_DI))
+
+# 8. GT-TABEL
+
+navy <- "#1F3A5F"
+groen <- "#1B7F4B"
+graa <- "#8A8F98"
+lys <- "#F3F6FA"
+
+fmt_p <- function(x) {
+  ifelse(
+    x < 0.001, "<0,001",
+    formatC(x, format = "f", digits = 3, decimal.mark = ",")
+  )
+}
+
+tabel <- sammenligning %>%
+  gt() %>%
+  tab_header(
+    title = md("**Forklaringsgrad og signifikans fordelt på formål**"),
+    subtitle = periode(reg_data)
+  ) %>%
+  cols_label(
+    R2_DST = "DST", R2_DI = "DI",
+    p_DST = "DST", p_DI = "DI",
+    Signifikant_DST = "DST", Signifikant_DI = "DI"
+  ) %>%
+  tab_spanner("R² (%)", c(R2_DST, R2_DI)) %>%
+  tab_spanner("p-værdi", c(p_DST, p_DI)) %>%
+  tab_spanner(
+    "Signifikant (5 %)",
+    c(Signifikant_DST, Signifikant_DI)
+  ) %>%
+  fmt_number(
+    c(R2_DST, R2_DI), decimals = 2, dec_mark = ","
+  ) %>%
+  fmt(c(p_DST, p_DI), fns = fmt_p) %>%
+  cols_align("center", columns = -Formål) %>%
+  cols_width(Formål ~ px(300), everything() ~ px(80)) %>%
+  tab_style(
+    style = cell_text(color = groen, weight = "bold"),
+    locations = list(
+      cells_body(Signifikant_DST, rows = Signifikant_DST == "Ja"),
+      cells_body(Signifikant_DI, rows = Signifikant_DI == "Ja")
+    )
+  ) %>%
+  tab_style(
+    style = cell_text(color = graa),
+    locations = list(
+      cells_body(Signifikant_DST, rows = Signifikant_DST == "Nej"),
+      cells_body(Signifikant_DI, rows = Signifikant_DI == "Nej")
+    )
+  ) %>%
+  tab_style(
+    style = list(
+      cell_text(color = navy, weight = "bold"),
+      cell_fill(color = lys)
+    ),
+    locations = list(cells_column_labels(), cells_column_spanners())
+  ) %>%
+  tab_source_note("Signifikans vurderes på 5 %-niveau.") %>%
+  tab_source_note("Kilde: Danmarks Statistik, NKHC021 og FORV1. Egne beregninger.") %>%
+  tab_options(
+    table.font.size = px(14),
+    table.width = px(780),
+    heading.align = "left",
+    table.border.top.color = navy,
+    table.border.top.width = px(3),
+    table.border.bottom.color = navy,
+    table.border.bottom.width = px(2),
+    data_row.padding = px(7)
+  )
+
+print(tabel)
+
+# GRAFER OG SUPPLERENDE ANALYSER
+
+# 9. FÆLLES GRAFDESIGN
+
+graf_design <- theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
+    plot.subtitle = element_text(size = 11, hjust = 0.5),
+    axis.title.y = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    legend.position = "bottom",
+    legend.box = "vertical",
+    plot.caption = element_text(size = 9, hjust = 0),
+    plot.margin = margin(20, 30, 20, 30)
+  )
+
+kilde <- "Kilde: Danmarks Statistik, NKHC021 og FORV1. Egne beregninger."
+
+
+# 10. BEREGN ÅRLIG REALVÆKST TIL GRAFER
+
+forbrug_sidste_aar <- forbrug %>%
+  transmute(
+    Formål, aar = aar + 1, kvartal,
+    Vaerdi_sidste_aar = Værdi
+  )
+
+forbrug_vaekst <- forbrug %>%
+  left_join(
+    forbrug_sidste_aar,
+    by = c("Formål", "aar", "kvartal")
+  ) %>%
+  mutate(vaekst = (Værdi / Vaerdi_sidste_aar - 1) * 100) %>%
+  filter(aar >= 2000) %>%
+  inner_join(DST, by = c("aar", "kvartal")) %>%
+  inner_join(DI, by = c("aar", "kvartal")) %>%
+  arrange(Formål, aar, kvartal) %>%
+  mutate(tid = aar + (kvartal - 1) / 4)
+
+
+# 11. KONTROL AF HOVEDANALYSEN
+
+# Seneste kvartaler
+
+tail(reg_data, 4)
+tail(DST, 4)
+tail(DI, 4)
+
+# Analyseperiode og antal observationer
+
+periode(reg_data)
+nrow(reg_data)
+
+# Manglende værdier og dubletter
+
+sum(is.na(reg_data))
+sum(duplicated(reg_data[c("aar", "kvartal")]))
+
+# Antal regressioner
+
+length(DST_summary)
+length(DI_summary)
+length(DST_summary) + length(DI_summary)
+
+# Vis regressionstabellen
+
+print(tabel)
+
+
+# 12. GRAFER TIL PORTEFØLJEN
+
+# 12.1 INFORMATION OG KOMMUNIKATION
+
+information <- forbrug_vaekst %>%
+  filter(Formål == "CPJ Information og kommunikation") %>%
+  arrange(aar, kvartal)
+
+graf_information <- ggplot(information, aes(x = tid)) +
+  geom_col(
+    aes(
+      y = vaekst * 2,
+      fill = "Årlig realvækst (højre akse)"
+    ),
+    width = 0.18
+  ) +
+  geom_line(
+    aes(
+      y = DST_FTI,
+      color = "DST's forbrugertillidsindikator"
+    ),
+    linewidth = 1.1
+  ) +
+  geom_line(
+    aes(
+      y = DI_FTI,
+      color = "DI's forbrugertillidsindikator"
+    ),
+    linewidth = 1.1
+  ) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  scale_fill_manual(
+    values = c(
+      "Årlig realvækst (højre akse)" = "deepskyblue3"
+    ),
+    name = NULL
+  ) +
+  scale_color_manual(
+    values = c(
+      "DST's forbrugertillidsindikator" = "green4",
+      "DI's forbrugertillidsindikator" = "red2"
+    ),
+    name = NULL
+  ) +
+  scale_y_continuous(
+    name = "Forbrugertillid (nettotal)",
+    sec.axis = sec_axis(
+      ~ . / 2,
+      name = "Årlig realvækst (%)"
+    )
+  ) +
+  scale_x_continuous(
+    breaks = seq(2000, 2026, 2)
+  ) +
+  labs(
+    title = "Realvækst i information og kommunikation",
+    subtitle = paste(
+      "DST og DI sammenholdt med årlig realvækst,",
+      periode(information)
+    ),
+    x = NULL,
+    caption = kilde
+  ) +
+  graf_design
+
+print(graf_information)
+
+
+# 12.2 LINEÆRE TIDSMODELLER
+
+information <- information %>%
+  mutate(tid = aar + (kvartal - 1) / 4)
+
+# Tre separate tidsmodeller
+
+model_information_tid <- lm(
+  vaekst ~ tid,
+  data = information
+)
+
+model_information_DST_tid <- lm(
+  DST_FTI ~ tid,
+  data = information
+)
+
+model_information_DI_tid <- lm(
+  DI_FTI ~ tid,
+  data = information
+)
+
+# Modellernes summary
+
+summary(model_information_tid)
+summary(model_information_DST_tid)
+summary(model_information_DI_tid)
+
+# Q4 2026
+
+ny_tid <- data.frame(tid = 2026.75)
+
+information_Q4 <- data.frame(
+  aar = 2026,
+  kvartal = 4,
+  tid = 2026.75,
+  vaekst = as.numeric(
+    predict(model_information_tid, newdata = ny_tid)
+  ),
+  DST_FTI = as.numeric(
+    predict(model_information_DST_tid, newdata = ny_tid)
+  ),
+  DI_FTI = as.numeric(
+    predict(model_information_DI_tid, newdata = ny_tid)
+  ),
+  status = "Estimeret"
+)
+
+print(information_Q4)
+
+# Saml faktiske og estimerede værdier
+
+information_hele <- bind_rows(
+  information %>%
+    select(aar, kvartal, tid, vaekst, DST_FTI, DI_FTI) %>%
+    mutate(status = "Faktisk"),
+  information_Q4
+) %>%
+  arrange(aar, kvartal)
+
+tail(information_hele, 4)
+
+
+# 12.3 GRAF MED FAKTISKE OG ESTIMEREDE VÆRDIER
+
+graf_information_prognose <- ggplot(
+  information_hele,
+  aes(x = tid)
+) +
+  geom_col(
+    aes(
+      y = vaekst * 3,
+      fill = "Årlig realvækst i information og kommunikation",
+      alpha = status
+    ),
+    width = 0.18
+  ) +
+  geom_line(
+    aes(
+      y = DST_FTI,
+      color = "DST's forbrugertillidsindikator"
+    ),
+    linewidth = 1.1
+  ) +
+  geom_line(
+    aes(
+      y = DI_FTI,
+      color = "DI's forbrugertillidsindikator"
+    ),
+    linewidth = 1.1
+  ) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  scale_fill_manual(
+    values = c(
+      "Årlig realvækst i information og kommunikation" =
+        "deepskyblue3"
+    ),
+    name = NULL
+  ) +
+  scale_color_manual(
+    values = c(
+      "DST's forbrugertillidsindikator" = "grey30",
+      "DI's forbrugertillidsindikator" = "orange2"
+    ),
+    name = NULL
+  ) +
+  scale_alpha_manual(
+    values = c(Faktisk = 1, Estimeret = 0.4),
+    name = NULL
+  ) +
+  scale_y_continuous(
+    name = "Forbrugertillid (nettotal)",
+    sec.axis = sec_axis(
+      ~ . / 3,
+      name = "Årlig realvækst (%)"
+    )
+  ) +
+  scale_x_continuous(
+    breaks = seq(2000, 2026, 2)
+  ) +
+  labs(
+    title = paste0(
+      formatC(
+        information_Q4$vaekst,
+        format = "f",
+        digits = 1,
+        decimal.mark = ","
+      ),
+      " % estimeret realvækst i Q4 2026"
+    ),
+    subtitle = paste(
+      "Årlig realvækst i information og kommunikation",
+      "sammenholdt med DST og DI"
+    ),
+    x = NULL,
+    caption = paste(
+      kilde,
+      "\nQ4 2026 er et modelbaseret estimat."
+    )
+  ) +
+  graf_design
+
+print(graf_information_prognose)
