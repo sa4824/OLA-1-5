@@ -226,18 +226,36 @@ sum(resultat==5)
 sum(resultat==5)/25000
 
 #3.2 PLOT I
-kastTerning<-function(){
-  sum(sample(1:6,size=6,replace=T))
+kastTerning <- function(){
+  sum(sample(1:6, size = 6, replace = TRUE))
 }
-resultat<-replicate(10000,kastTerning())
-barplot(table(resultat))
+
+resultat <- replicate(10000, kastTerning())
+
+barplot(
+  table(resultat),
+  col = "#1565C0",
+  border = "white",
+  main = "10.000 simulationer",
+  xlab = "Summen af seks terningekast",
+  ylab = "Frekvens"
+)
 
 #3.3 PLOT II
-kastTerning<-function(){
-  sum(sample(1:6,size=6,replace=T))
+kastTerning <- function(){
+  sum(sample(1:6, size = 6, replace = TRUE))
 }
-resultat<-replicate(1000000,kastTerning())
-barplot(table(resultat))
+
+resultat <- replicate(1000000, kastTerning())
+
+barplot(
+  table(resultat),
+  col = "#1565C0",
+  border = "white",
+  main = "1.000.000 simulationer",
+  xlab = "Summen af seks terningekast",
+  ylab = "Frekvens"
+)
 
 #3.4 LAV DINE EGNE DATA
 tal<-c(1:6)
