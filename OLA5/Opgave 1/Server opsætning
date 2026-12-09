@@ -1,0 +1,71 @@
+Bilag A - Sådan satte vi serveren op
+Her er de kommandoer, vi brugte til at sætte vores Ubuntu-server på AWS op til opgave 1. Målet var, at sensoren kan sende målinger til et API i R, som gemmer dem i en MySQL-database. Adgangskoder er skiftet ud med ********. Guiden ligger også på GitHub som server_opsaetning.md.
+Trin 1: Log ind på serveren
+Fra Git Bash på egen computer:
+cd "/c/Users/45715/DALProject/OLA 5"
+chmod 400 DAL-OLA5-Key.pem
+ssh -o ServerAliveInterval=30 -i "DAL-OLA5-Key.pem" ubuntu@<serverens-IP>
+
+●	cd går ind i mappen, hvor nøglefilen ligger.
+●	chmod 400 sørger for, at kun vi kan læse nøglen. Ellers vil ssh ikke bruge den.
+●	ssh logger ind på serveren. ServerAliveInterval=30 gør, at forbindelsen ikke lukker, hvis vi ikke skriver noget et stykke tid.
+Trin 2: Installér R og MySQL
+sudo apt update
+sudo apt install -y r-base r-base-dev
+sudo apt install -y mysql-server
+sudo systemctl status mysql
+
+●	apt update henter den nyeste liste over programmer.
+●	De to næste linjer installerer R og MySQL.
+●	Den sidste tjekker, at MySQL kører.
+Trin 3: Lav database og tabel
+Vi åbner MySQL med sudo mysql og skriver:
+CREATE DATABASE iot;
+USE iot;
+CREATE TABLE measurements (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  timestamp DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+  location VARCHAR(255),
+  distance_cm DOUBLE,
+  measured_at BIGINT
+);
+
+●	CREATE DATABASE laver databasen, og USE vælger den.
+●	Tabellen har en kolonne til sensor-ID (location), afstanden i cm og tidspunktet for målingen (measured_at). timestamp udfyldes automatisk, når rækken gemmes.
+Bagefter laver vi en bruger, så R kan logge ind. Selve kommandoen til at oprette brugeren var ikke med i serverens historik, så den er skrevet ud fra, hvordan brugeren ser ud:
+CREATE USER 'hedi'@'%' IDENTIFIED BY '********';
+GRANT ALL PRIVILEGES ON iot.* TO 'hedi'@'%';
+FLUSH PRIVILEGES;
+exit
+% betyder, at brugeren må logge ind fra alle steder, også fra vores egen computer.
+Trin 4: Giv adgang udefra
+MySQL tager som standard kun imod forbindelser fra serveren selv. Det ændrer vi:
+sudo sed -i 's/^bind-address.*/bind-address = 0.0.0.0/' /etc/mysql/mysql.conf.d/mysqld.cnf
+sudo systemctl restart mysql
+Den første linje ændrer indstillingen, og den anden genstarter MySQL. I AWS åbnede vi også portene under Security group → Inbound rules: 22 (SSH), 8001 (API'et) og 3306 (MySQL, kun fra vores egne IP-adresser).
+Trin 5: Installér R-pakkerne til API'et
+sudo apt-get install -y libmysqlclient-dev
+sudo apt-get install -y r-cran-plumber r-cran-dbi
+sudo Rscript -e 'install.packages("RMariaDB", repos="https://cloud.r-project.org")'
+
+●	plumber laver API'et.
+●	DBI og RMariaDB forbinder R til MySQL.
+Trin 6: Start API'et
+mkdir ~/iot
+echo 'LOCALPW=********' >> ~/.Renviron
+cd ~/iot
+nohup Rscript api.R > api.log 2>&1 &
+●	mkdir laver en mappe til projektet. Filen api.R blev lagt herind fra egen computer med sftp.
+●	Adgangskoden gemmes i .Renviron, så den ikke står i koden.
+●	nohup … & starter API'et i baggrunden, så det bliver ved med at køre, når vi logger ud. Beskeder fra API'et havner i api.log.
+Hvis API'et skal genstartes:
+pkill -f api.R
+nohup Rscript api.R > api.log 2>&1 &
+Trin 7: Test, at det virker
+Vi sender en testmåling, ligesom boardet gør, og tjekker, at den er kommet ind i databasen:
+curl "http://localhost:8001/measurement?distance_cm=55.5&sensor_id=1&measured_at=1764590000000"
+sudo mysql -e "SELECT * FROM iot.measurements;"
+Hvad gik galt undervejs?
+●	MySQL forsvandt: Da vi installerede R-pakken til MySQL med apt, blev MySQL selv afinstalleret, fordi pakkerne kom i konflikt med hinanden på vores server. Vi installerede MySQL igen og hentede R-pakken fra CRAN i stedet (trin 5).
+●	Glemte at vælge databasen: Første gang vi lavede tabellen, fik vi en fejl, fordi vi havde glemt USE iot;.
+●	SSH lukkede ned: Forbindelsen blev afbrudt, når vi ikke skrev noget. Det løste ServerAliveInterval=30.
